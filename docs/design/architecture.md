@@ -1,7 +1,7 @@
-# meum architecture (v1 contract)
+# meum architecture
 
-Working name **meum**. Max is choosing a final name, so the name appears in exactly one place per layer and
-renaming is a search and replace:
+How meum is put together: its parts, paths, model, control channel and app. The name appears in exactly one place
+per layer:
 - `Product.name` in MeumCore
 - the bundle id `io.github.mcurses.meum`
 - the CLI target name
@@ -10,28 +10,29 @@ renaming is a search and replace:
 Read first: `docs/design/sidebar-widgets-extensibility.md` (principles, layers) and the spike results in
 `docs/research/2026-11-02-cmux-fork-or-replace.md` and `docs/research/spike-*.md`.
 
-## Parts and owners
+## Parts
 
-| Part | Where | Owner lane | Depends on |
-|---|---|---|---|
-| Model, layout tree, persistence (host-free) | `Sources/MeumCore` | app lane | Foundation only |
-| Control channel: wire protocol, socket server/client, event bus, agent tracker, resume builder, hook installer (host-free) | `Sources/MeumControl` | control lane | MeumCore (only `Product`, ids) |
-| `meum` CLI | `Sources/meum` | control lane | MeumControl |
-| `meum-hook` (POSIX sh) | `Resources/bin/meum-hook` | control lane | `nc` |
-| (`meum-hook` also prints two factual lines on SessionStart, once meum took the event: the session runs in a meum tab, and what it can label. Claude Code adds them to the session's context.) | | | |
-| The app: AppKit/SwiftUI, libghostty bridge, container window, cards, tabs, sidebar, widget slot, zmx sessions | `App/` | app lane | MeumCore, GhosttyKit, zmx |
-| Build scripts | `scripts/setup.sh` (vendor Ghostty + zmx), `scripts/build-app.sh` (assemble `build/meum.app`) | app lane | |
-| Integration (ControlHandler in the app, dots from the tracker, reboot resume, Tamago widget) | `App/` | integration step, after both lanes land | everything |
-
-`Package.swift` already declares all targets. A lane adds files only in its own directories. If a lane must
-change `Package.swift`, it keeps the change minimal and says so in its report.
+| Part | Where | Depends on |
+|---|---|---|
+| Model, layout tree, persistence (host-free) | `Sources/MeumCore` | Foundation only |
+| Control channel: wire protocol, socket server/client, event bus, agent tracker, resume builder, hook installer (host-free) | `Sources/MeumControl` | MeumCore (only `Product`, ids) |
+| `meum` CLI | `Sources/meum` | MeumControl |
+| `meum-hook` (POSIX sh); on SessionStart, once meum took the event, it prints two lines, which Claude Code adds to the session's context: that the session runs in a meum tab, and what it can label. While meum's answer has `noIcon` or `noColor` set (the workspace has no icon or colour yet), it adds a line worded by the `agentIconAsk` setting: `set` asks the session to set them now, on SessionStart and every UserPromptSubmit; `suggest` (the default) tells it once, at SessionStart, that it may | `Resources/bin/meum-hook` | `nc` |
+| The app: AppKit/SwiftUI, libghostty bridge, container window, cards, tabs, sidebar, widgets, zmx sessions, the app's `ControlHandler` | `App/` | MeumCore, MeumControl, MeumKit, GhosttyKit, zmx |
+| Widget API (what a native widget links against) | `Sources/MeumKit` | AppKit |
+| Build scripts | `scripts/setup.sh` (vendor Ghostty + zmx), `scripts/build-app.sh` (assemble `build/meum.app`) | |
 
 ## Paths and environment
 
 - **State dir:** `~/.local/state/meum/`, mode 0700. Inside it:
   - `meum.sock`: unix socket, mode 0600
   - `layout.json`: persisted model
+  - `settings.json`: the settings (keys: docs/api.md, Settings)
   - `meum.log`
+  - `ghostty.generated.conf`, `ghostty.settings.conf`: the Ghostty config meum writes from its settings
+  - `widgets/<id>/`: each widget's data folder; `widget-pins.json`: trusted widget hashes (mode 0600)
+  - `helpers/`: the logs of widgets' background programs
+- **Widgets dir:** `~/.local/share/meum/widgets/`, one folder per installed widget.
 - **Env set in every tab's shell:**
   - `MEUM_SOCKET`
   - `MEUM_WORKSPACE`: workspace UUID
@@ -40,6 +41,11 @@ change `Package.swift`, it keeps the change minimal and says so in its report.
   - `PATH` with the bundle's `bin/` (`meum`, `meum-hook`) in front
   - `TERM=xterm-ghostty`, `COLORTERM=truecolor`
   - `GHOSTTY_RESOURCES_DIR` from the bundle
+- **Env of a widget's background program:** meum's own plus `MEUM_SOCKET`, `MEUM_WIDGET_ID`, `MEUM_WIDGET_DIR`,
+  `MEUM_WIDGET_DATA` (WidgetHelpers.swift).
+- **Env and flags the app reads at launch** (tests and test copies; AppOptions.swift lists them): `MEUM_STATE_DIR`,
+  `MEUM_WIDGETS_DIR`, `MEUM_ZMX_PREFIX`, `MEUM_ZMX`, `MEUM_FRAME`, `MEUM_AUTOQUIT`, `MEUM_BACKGROUND`,
+  `MEUM_DEBUG_DIR`, `MEUM_DEBUG_RESUME`, `MEUM_UPDATE_FEED`.
 - **Env removed from every tab** (`ProcessEnvironment.scrub`, before libghostty starts): every inherited
   `CLAUDE*` variable (a meum started from inside Claude Code must not make a `claude` in a tab think it is nested
   or bind it to another profile), `CMUX_*`, `GHOSTTY_*` (re-set from the bundle), `MEUM_*`, `TERMINFO`,
@@ -49,13 +55,17 @@ change `Package.swift`, it keeps the change minimal and says so in its report.
 ## Model (MeumCore)
 
 ```
-AppState      { workspaces: [Workspace], selectedWorkspaceID: UUID? }
-Workspace     { id, name, color: String? (hex), pinned: Bool, cwd: String?, root: LayoutNode?, focusedCardID: UUID? }
+AppState      { version, workspaces: [Workspace], groups: [WorkspaceGroup], selectedWorkspaceID: UUID? }
+Workspace     { id, name, color: String? (hex), icon: String?, pinned: Bool, metadata: [String: String]?, cwd: String?,
+                root: LayoutNode?, focusedCardID: UUID?, group: UUID?, labels: [String]? }
+WorkspaceGroup { id, name, collapsed: Bool }                    // a collapsible group of rows in the sidebar
 LayoutNode    = .split(Split) | .card(Card)
 Split         { id, axis: .horizontal | .vertical, ratio: Double (0.1…0.9), first: LayoutNode, second: LayoutNode }
 Card          { id, tabs: [Tab], selectedTabID: UUID }          // a tiled "window" with a tab strip
-Tab           { id, title: String?, cwd: String?, command: String?, agent: AgentSnapshot? }
-AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, cwd: String? }   // for reboot resume
+Tab           { id, title: String?, cwd: String?, command: String?, agent: AgentSnapshot?,
+                widget: String?, widgetConfig: String? }   // widget: a widget tab instead of a terminal
+AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, cwd: String?, projectDir: String?,
+                name: String?, labels: [String]? }   // for reboot resume; projectDir: where it was started
 ```
 
 - Value types, `Codable`, `Equatable`, `Sendable`.
@@ -94,7 +104,8 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
     (the sidebar draws one dot per session).
   - `markRead(tab | workspace)`.
 - **Resume builder:** `AgentSnapshot` → the shell command to resume:
-  `cd <cwd> && CLAUDE_CONFIG_DIR=<dir> claude --resume <id>`. The `CLAUDE_CONFIG_DIR=` part is left out when the
+  `cd <dir> && CLAUDE_CONFIG_DIR=<config dir> claude --resume <id>`, `<dir>` being the folder the session was started
+  in (`projectDir`), or its last `cwd` when that is unknown. The `CLAUDE_CONFIG_DIR=` part is left out when the
   dir is `~/.claude`, because setting it explicitly broke login in the spike.
 - **Hook installer:** `meum hooks status | install | uninstall [--config-dir DIR …]`.
   - Default target: every `~/.claude*` directory that has a `settings.json` or credentials.
@@ -102,7 +113,7 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - It merges and never clobbers other hooks, it is idempotent, and it backs up `settings.json.bak-<timestamp>`
     before writing.
   - `install` without `--yes` only prints the planned diff.
-  - **Never run it against Max's real dirs during development**: tests use temp dirs.
+  - Tests run it against temporary folders, never a real `~/.claude*`.
 - **First launch and offers** (`ClaudeSetup`, `SetupSheet`, `widget.offer`): no other program writes meum's state
   or folders; meum does its own wiring, asks first where something is written or trusted, and says what it wrote.
   The first start (setting `setupOffered` absent) shows a sheet once with the rows that have something to do: the
@@ -120,11 +131,11 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
 - **Window: approach A from the floating spike.** One borderless, non-opaque, screen-sized container window per
   display it is on (v1: main screen's `visibleFrame`, following screen changes). It holds:
   - a fixed-width **sidebar card** (built-in sidebar);
-  - under it, attached, a **widget slot card** (empty in v1 core; Tamago comes in integration);
+  - under it, attached, the **sidebar widget cards** (native widgets, `docs/design/sidebar-widgets-extensibility.md`);
   - the **terminal cards** of the selected workspace, tiled from the BSP with even gaps.
 
   All cards are rounded and shadowed (use `NSShadow`, not `layer.shadow*`), with a wallpaper-glass background
-  (port from `~/code/wallpaper-glass`, defaults blur 4, tint 0.35). Clicks in gaps pass through (setting
+  (defaults blur 4, tint 0.35). Clicks in gaps pass through (setting
   `gapsCatchClicks`, default false).
 - **Card:** a slim tab strip (title, agent dot per tab, close, +) over one libghostty surface (the selected tab).
   Relayout animates the cards in one Core Animation transaction. Terminal surfaces get their final size once, at
@@ -142,14 +153,17 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - If a tab's zmx session is gone (after a reboot) and the tab has an `AgentSnapshot`, start the resume command
     in the new session. Otherwise start a plain shell in the tab's cwd.
 - **Default keys:**
-  - ⌘N new workspace; ⌘1…9 select workspace; ⌘⇧[ / ⌘⇧] previous/next workspace
+  - ⌘N new workspace; ⌘1…9 select workspace; ⌘⇧[ / ⌘⇧] previous/next workspace; ⌘J next waiting session
+  - the full, current list: Help ▸ Keyboard Shortcuts (`Sources/MeumCore/Shortcuts.swift`)
   - ⌘T new tab in the focused card; ⌘D split right; ⌘⇧D split down
   - ⌘W close tab; ⌘⌥←↑→↓ focus card; ⌃⌘←↑→↓ resize split; ⌘[ / ⌘] previous/next tab in card
 - **Sidebar v1** (built-in, its data access kept behind a small protocol so it can later become a real extension):
   - workspace rows: colour stripe, name, agent dots (live count, unread, needs input), selected highlight;
-  - click to select; drag to reorder; right-click to rename, colour, pin or close; a "+" to add.
+  - click to select; drag to reorder; right-click to rename, colour, pin or close; a "+" to add;
+  - since then: icons, labels, collapsible groups and the collapsed rail. `Sources/MeumCore/Model.swift` is the
+    reference for the model's fields.
 
-## Verification (every lane)
+## Verification
 
 - Host-free logic gets unit tests (`swift test`).
 - The app gets a scripted check, driven through the CLI or a debug flag:
@@ -159,7 +173,8 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - kill the app by its captured pid and relaunch;
   - verify the screen came back, by screenshot and by reading the surface text.
 - Look at the screenshots.
-- Never kill processes you didn't start. Never touch cmux, Ghostty.app, Max's `~/.claude*`, or the Tamago repo.
+- Checks run an isolated test instance (`scripts/run-test-app.sh`: its own state, widgets and zmx namespace), never
+  the user's own meum, and end only the processes they started.
 
 ## Integration notes (as built)
 

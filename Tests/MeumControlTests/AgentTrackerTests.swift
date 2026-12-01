@@ -7,7 +7,7 @@ final class AgentTrackerTests: XCTestCase {
 
     func hook(_ event: String, sid: String = "s1", extra: [String: JSON] = [:]) -> JSON {
         var o: [String: JSON] = ["hook_event_name": .string(event), "session_id": .string(sid),
-                                 "transcript_path": .string("/Users/dev/.claude-work/projects/-x/\(sid).jsonl"), "cwd": "/code/x"]
+                                 "transcript_path": .string("/Users/dev/.claude-two/projects/-x/\(sid).jsonl"), "cwd": "/code/x"]
         for (k, v) in extra { o[k] = v }
         return .object(o)
     }
@@ -21,7 +21,7 @@ final class AgentTrackerTests: XCTestCase {
         XCTAssertEqual(s.phase, .idle)
         XCTAssertEqual(s.sessionID, "s1")
         XCTAssertEqual(s.cwd, "/code/x")
-        XCTAssertEqual(s.configDir, "/Users/dev/.claude-work", "derived from the transcript path when the env had none")
+        XCTAssertEqual(s.configDir, "/Users/dev/.claude-two", "derived from the transcript path when the env had none")
         XCTAssertFalse(s.unread)
 
         t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p1"]), at: at(1))
@@ -220,8 +220,8 @@ final class AgentTrackerTests: XCTestCase {
 
     func testResumeCommand() {
         let home = "/Users/dev"
-        XCTAssertEqual(ResumeCommand.build(ResumeInfo(sessionID: "abc-123", configDir: "/Users/dev/.claude-work", cwd: "/Users/dev/code/x"), home: home),
-                       "cd /Users/dev/code/x && CLAUDE_CONFIG_DIR=/Users/dev/.claude-work claude --resume abc-123")
+        XCTAssertEqual(ResumeCommand.build(ResumeInfo(sessionID: "abc-123", configDir: "/Users/dev/.claude-two", cwd: "/Users/dev/code/x"), home: home),
+                       "cd /Users/dev/code/x && CLAUDE_CONFIG_DIR=/Users/dev/.claude-two claude --resume abc-123")
         // default dir: the variable is left out (setting it explicitly broke login in the spike)
         for d in ["/Users/dev/.claude", "/Users/dev/.claude/", "~/.claude", "", nil] as [String?] {
             XCTAssertEqual(ResumeCommand.build(ResumeInfo(sessionID: "abc", configDir: d, cwd: "/w"), home: home),

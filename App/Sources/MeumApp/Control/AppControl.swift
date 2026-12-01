@@ -194,11 +194,14 @@ final class AppControl {
             }
             refreshSessionName(tab: tabID, sessionID: st.sessionID, configDir: st.configDir)
         }
-        // a starting session learns what its workspace still lacks (meum-hook turns these into a hint line)
-        if event == "SessionStart", var r = result.objectValue,
-           let ws = controller.store.state.workspace(containingTab: tabID) {
+        // what the workspace still lacks, per the agentIconAsk setting: `set` at the start and with every prompt until
+        // it is set, `suggest` at the start only (meum-hook turns these into a line for the session)
+        let ask = settings?.value.agentIconAsk ?? .suggest
+        if event == "SessionStart" || (event == "UserPromptSubmit" && ask == .set), ask != .never,
+           var r = result.objectValue, let ws = controller.store.state.workspace(containingTab: tabID) {
             if (ws.icon ?? "").isEmpty { r["noIcon"] = true }
             if (ws.color ?? "").isEmpty { r["noColor"] = true }
+            if r["noIcon"] != nil || r["noColor"] != nil { r["ask"] = .string(ask.rawValue) }
             return .object(r)
         }
         return result

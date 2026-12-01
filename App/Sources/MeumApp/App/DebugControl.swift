@@ -48,8 +48,7 @@ final class DebugControl {
     var setupWindow: NSWindow?
     /// Links a status click would have opened (the debug instance opens nothing).
     var openedURLs: [String] = []
-    /// How a debug instance answers "open links of this kind?" (`link-answer yes|no`); each question is recorded.
-    var linkSchemeAnswer = false
+    /// The "open links of this kind?" questions a debug instance was asked (it answers no).
     var linkSchemeQuestions: [String] = []
     private var timer: Timer?
     private var counter = 0
@@ -204,9 +203,6 @@ final class DebugControl {
             let info = DebugDrag(pasteboard: pb, window: controller.window)
             guard s.draggingEntered(info) == .copy else { throw Failure(description: "drop refused") }
             guard s.performDragOperation(info) else { throw Failure(description: "drop failed") }
-        case "ghostty-reload":
-            // what Settings > Terminal > Reload does: read the Ghostty config files again
-            GhosttyApp.shared.reloadFromDisk()
         case "record-shortcut":
             NotificationCenter.default.post(name: ShortcutsSection.recordRequest, object: rest)
         case "menu":
@@ -224,11 +220,6 @@ final class DebugControl {
             }
             let name = rest.split(separator: " ", maxSplits: 1).map(String.init)[1]
             controller.sidebarRename(controller.store.state.workspaces[i].id, to: name)
-        case "rename-field":
-            // rename-field TEXT: types into the open inline rename field and presses Return
-            guard let f = controller.sidebarCard.sidebar.renameField else { throw Failure(description: "no rename field open") }
-            f.stringValue = rest
-            _ = f.sendAction(f.action, to: f.target)
         case "move":
             guard args.count == 2, let from = Int(args[0]), let to = Int(args[1]),
                   controller.store.state.workspaces.indices.contains(from) else {
@@ -256,9 +247,6 @@ final class DebugControl {
             // open-url URL: what opening a meum:// link does (without LaunchServices, which might pick another meum)
             guard let url = URL(string: rest), let app = NSApp.delegate as? AppDelegate else { throw Failure(description: "need URL") }
             app.openLink(url)
-        case "link-answer":
-            // link-answer yes|no: the answer to the next "open links of this kind?" questions
-            linkSchemeAnswer = rest == "yes"
         case "agent":
             guard let control, args.count >= 2 else { throw Failure(description: "need TAB PHASE") }
             let tab = try surface(args[0]).tabID
@@ -280,12 +268,14 @@ final class DebugControl {
             if args.count > 2, args[2] == "unread" { control.agents.markUnread(tabs: [tab.uuidString]) }
         case "window-frame":
             // window-frame X Y W H: sets the container window's frame (AppKit screen coordinates), as a window
-            // manager (Rectangle, macOS tiling) does through Accessibility
+            // manager (Rectangle, macOS tiling) does through Accessibility. Kept to reproduce layout and link bugs
+            // that depend on the window's size in a test copy.
             let v = args.compactMap(Double.init)
             guard v.count == 4 else { throw Failure(description: "need X Y W H") }
             controller.window.setFrame(NSRect(x: v[0], y: v[1], width: v[2], height: v[3]), display: true)
         case "dump-frames":
-            // dump-frames FILE: the window frame, the root view's bounds and every card's frame and glass anchor
+            // dump-frames FILE: the window frame, the root view's bounds and every card's frame and glass anchor.
+            // Kept with window-frame: it shows where cards ended up after a resize in a test copy.
             guard let path = args.first else { throw Failure(description: "need FILE") }
             var lines = ["window \(controller.window.frame)", "root \(controller.root.bounds)"]
             for v in controller.allCardHosts where !v.isHidden {
@@ -342,18 +332,6 @@ final class DebugControl {
                   let v = w.contentView?.hitTest(w.contentView!.convert(NSPoint(x: x, y: w.frame.height - y), from: nil))
             else { throw Failure(description: "no view there") }
             v.scrollWheel(with: ev)
-        case "post-click":
-            // post-click X Y: mouse down and up queued with NSApp.postEvent, the path real clicks take (local
-            // event monitors see it; `click` sends to the window directly and skips them)
-            guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { throw Failure(description: "need X Y") }
-            let w = controller.window
-            let loc = NSPoint(x: x, y: w.frame.height - y)
-            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let ev = NSEvent.mouseEvent(with: t, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: w.windowNumber, context: nil, eventNumber: counter, clickCount: 1,
-                                                  pressure: t == .leftMouseUp ? 0 : 1) else { throw Failure(description: "event") }
-                NSApp.postEvent(ev, atStart: false)
-            }
         case "click":
             // click X Y [right] [settings]: mouse down and up at container coordinates (top-left origin), in the main
             // window or the settings window. The up is queued before the down is sent, so a control's tracking loop
@@ -374,22 +352,6 @@ final class DebugControl {
             }
             NSApp.postEvent(up, atStart: false)
             w.sendEvent(down)
-        case "sidebar-menu":
-            // sidebar-menu X Y TITLE[>SUBTITLE]: builds the sidebar's context menu for that point (container
-            // coordinates) and performs the item with that title, without showing the menu
-            guard args.count >= 3, let x = Double(args[0]), let y = Double(args[1]) else { throw Failure(description: "need X Y TITLE") }
-            let path = args[2...].joined(separator: " ").split(separator: ">").map(String.init)
-            let w = controller.window
-            guard let ev = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: x, y: w.frame.height - y), modifierFlags: [],
-                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
-                                              context: nil, eventNumber: counter, clickCount: 1, pressure: 1),
-                  var menu = controller.sidebarCard.sidebar.menu(for: ev) else { throw Failure(description: "no menu there") }
-            for (n, title) in path.enumerated() {
-                guard let i = menu.items.firstIndex(where: { $0.title == title }) else {
-                    throw Failure(description: "no item '\(title)' in \(menu.items.map(\.title))")
-                }
-                if n == path.count - 1 { menu.performActionForItem(at: i) } else if let sub = menu.items[i].submenu { menu = sub }
-            }
         case "settings-window":
             guard let settingsWindow else { throw Failure(description: "no settings window") }
             if rest == "close" { settingsWindow.close() } else { settingsWindow.show() }
@@ -482,7 +444,7 @@ final class DebugControl {
     }
 
     /// The key code that types `char` (unmodified) in the current keyboard layout, so chords match what a real
-    /// keyboard sends (Max types Colemak-DH).
+    /// keyboard sends, also on a layout other than QWERTY (Colemak, Dvorak).
     static func layoutKeyCode(for char: String) -> UInt16? {
         guard char.count == 1,
               let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),

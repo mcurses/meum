@@ -101,4 +101,21 @@ final class WidgetLibraryTests: XCTestCase {
         let json = #"{"id":"w","displayName":"W","description":"","scope":"global","version":"1","apiVersion":"meum.v1","archs":[],"url":"u","sha256":"z"}"#
         XCTAssertNil(try JSONDecoder().decode(WidgetCatalog.Entry.self, from: Data(json.utf8)).librarySha256)
     }
+
+    func testCatalogIsReadEntryByEntry() throws {
+        let good = #"{"id":"a","displayName":"A","description":"","scope":"global","version":"1.0","apiVersion":"meum.v1","archs":["arm64"],"url":"https://x/a.zip","sha256":"00"}"#
+        let newer = #"{"id":"b","displayName":"B","description":"","scope":"global","version":"1.0","apiVersion":"meum.v1","archs":"arm64","url":"https://x/b.zip","sha256":"00"}"#
+        let noID = #"{"displayName":"C"}"#
+        let d = try WidgetCatalog.decode(Data(#"{"version":2,"widgets":[\#(good),\#(newer),\#(noID)]}"#.utf8))
+        XCTAssertEqual(d.catalog.widgets.map(\.id), ["a"])
+        XCTAssertEqual(d.skipped.count, 2)
+        XCTAssertTrue(d.skipped[0].hasPrefix("b: 'archs'"), d.skipped[0])
+        XCTAssertTrue(d.skipped[1].hasPrefix("entry 3: no 'id'"), d.skipped[1])
+        XCTAssertTrue(d.newerFormat)
+        let ok = try WidgetCatalog.decode(Data(#"{"version":1,"widgets":[\#(good)]}"#.utf8))
+        XCTAssertEqual(ok.skipped, [])
+        XCTAssertFalse(ok.newerFormat)
+        XCTAssertThrowsError(try WidgetCatalog.decode(Data(#"{"widgets":[]}"#.utf8)))
+        XCTAssertThrowsError(try WidgetCatalog.decode(Data("<html>".utf8)))
+    }
 }

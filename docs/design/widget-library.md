@@ -1,10 +1,7 @@
 # Plan: a widget library that friends install from
 
-Status (2026-11-02): steps 1 to 3 are built and tested in an isolated instance against a local catalog. Helpers (step 4,
-meum side) are built by the second meum session. The public catalog repo `mcurses/meum-widgets` exists; Browser 1.0
-is its first widget.
-See "As built" at the end.
-library, clicks Install, and the browser or Tamago is installed."
+Status: all steps are built: catalog, install, trust, helpers and the release script. The public catalog repo
+`mcurses/meum-widgets` holds the widgets, Browser first. See "As built" at the end.
 
 ## Where we stand
 
@@ -64,10 +61,10 @@ What's missing: a catalog, an install path, trust, widgets with a background pro
 A widget is native code that runs inside meum with the user's full rights. Installing one is installing an app.
 
 - **A widget loads if one of these holds:**
-  - **Pinned hash.** It was installed from a trusted catalog (Max's, over https), and its dylib still matches the
-    sha256 recorded at install. This works with widgets signed by Max's local certificate (no Team ID), so friends
+  - **Pinned hash.** It was installed from a trusted catalog (the publisher's, over https), and its dylib still matches the
+    sha256 recorded at install. This works with widgets signed by the publisher's local certificate (no Team ID), so friends
     can use widgets before there is a paid account.
-  - **Team ID.** Its signature is valid and carries a Team ID on the allow list: Max's team, more can be added in
+  - **Team ID.** Its signature is valid and carries a Team ID on the allow list: the publisher's team, more can be added in
     Settings.
   - **Developer mode.** It's a local build, and a "developer mode" switch is on. That is what local builds use
     today; `scripts/build-widget.sh` signs with the local certificate.
@@ -154,13 +151,10 @@ the catalog, because local and older widgets have no catalog entry. One without 
 Steps 1 to 3 can start now: catalog installs are trusted by their pinned hash, with no paid account needed. Step 5
 waits for the Apple account, for meum itself. Step 4 waits for the Tamago session.
 
-## Open questions for Max
+## Open questions (as of the build below)
 
-- Catalog location: a separate `meum-widgets` repo, or `catalog.json` in this repo?
-- Do widgets from other people come into the catalog, or only yours at first? This decides whether the Team ID
-  allow list needs a UI from the start.
-- Intel Macs: are any of your friends on Intel? If not, universal builds can wait.
-- Tamago's daemon: bundle Node, or port it to Swift?
+- Universal builds. meum and the widgets are built for Apple silicon only.
+- Tamago's to decide: its daemon still runs on the system's Node.
 
 ## As built (2026-11-02)
 
@@ -196,7 +190,7 @@ waits for the Apple account, for meum itself. Step 4 waits for the Tamago sessio
   - `scripts/release-widget.sh` builds a widget (or takes a ready folder with `--folder`), sets the version, signs
     every executable with the Developer ID, zips it and records the sha256.
   - Without `--publish` it writes a local `build/widget-release/catalog.json` with file:// URLs. With `--publish` it
-    creates the GitHub release and updates `catalog.json` in the `~/code/meum-widgets` clone.
+    creates the GitHub release and updates `catalog.json` in a local clone of the catalog repo.
   - `scripts/build-widget.sh` signs local builds with the Developer ID, so they count as verified by team.
 - **Verified in an isolated instance** (local catalog):
   - the existing widget was pinned on first start;

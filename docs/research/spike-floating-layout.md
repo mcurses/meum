@@ -38,7 +38,7 @@ shared animation driver, so the comparison is about window structure only.
 - **Animation:** a display-link tween (0.22 s ease-out; `--duration` to slow it down). It sets every
   card frame per tick, in one transaction for A and via `setFrame` per window for B.
 - **Materials:**
-  - `glass`: the wallpaper-glass look, a minimal port of `~/code/wallpaper-glass`. The wallpaper is
+  - `glass`: the wallpaper-glass look, a minimal port of an earlier wallpaper-glass prototype. The wallpaper is
     anchored to screen coordinates, blurred 4, tint 0.35, and opaque, so nothing behind shows through.
   - `vibrancy`: `NSVisualEffectView`, `.hudWindow`, blending behind the window.
   - `liquid`: macOS 26 `NSGlassEffectView`.
@@ -60,7 +60,7 @@ shared animation driver, so the comparison is about window structure only.
 ### Run
 
 ```sh
-cd ~/code/meum/spikes/floating-layout
+cd spikes/floating-layout                    # the spike folder (removed since; in git history)
 ./build.sh
 build/FloatingLayout.app/Contents/MacOS/FloatingLayout --mode A --material glass           # approach A
 build/FloatingLayout.app/Contents/MacOS/FloatingLayout --mode B --group child --material liquid

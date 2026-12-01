@@ -115,6 +115,7 @@ public enum Shortcuts {
             .init("newTab", "New Tab", "Terminal", "cmd+t"),
             .init("splitRight", "Split Right", "Terminal", "cmd+d"),
             .init("splitDown", "Split Down", "Terminal", "shift+cmd+d"),
+            .init("zoomCard", "Zoom Card", "Terminal", "shift+cmd+return"),
             .init("closeTab", "Close Tab", "Terminal", "cmd+w"),
             .init("previousTab", "Previous Tab", "Terminal", "cmd+["),
             .init("nextTab", "Next Tab", "Terminal", "cmd+]"),

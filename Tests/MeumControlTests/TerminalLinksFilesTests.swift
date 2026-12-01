@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import XCTest
 @testable import MeumControl
 
@@ -62,7 +63,8 @@ final class TerminalLinksFilesTests: XCTestCase {
         let toApp = root.appendingPathComponent("tool")
         try fm.createSymbolicLink(at: toApp, withDestinationURL: app)
         XCTAssertEqual(TerminalLinks.fileToOpen(atPath: toApp.path), app.path)
-        XCTAssertTrue(TerminalLinks.runnableSuffixes.contains(URL(fileURLWithPath: app.path).pathExtension))
+        let ext = URL(fileURLWithPath: app.path).pathExtension
+        XCTAssertEqual(TerminalLinks.fileOpen(type: UTType(filenameExtension: ext), isExecutable: false, isPackage: false), .finder)
     }
 
     func testOnlyInstalledAppsAreOpeners() {

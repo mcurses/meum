@@ -102,7 +102,6 @@ struct SettingsView: View {
                 Toggle("Git branch", isOn: plainBool("sidebarShowBranch") { $0.sidebarShowBranch })
                 Toggle("Folder", isOn: plainBool("sidebarShowDirectory") { $0.sidebarShowDirectory })
                 Toggle("Status entries", isOn: plainBool("sidebarShowStatus") { $0.sidebarShowStatus })
-                Toggle("Workspace metadata", isOn: plainBool("sidebarShowMetadata") { $0.sidebarShowMetadata })
                 Toggle("Listening ports (dev servers)", isOn: plainBool("sidebarShowPorts") { $0.sidebarShowPorts })
                 Toggle("Claude session dots", isOn: plainBool("sidebarShowAgentDots") { $0.sidebarShowAgentDots })
                 if s.sidebarShowAgentDots, hooksInstalled == false {
@@ -124,12 +123,12 @@ struct SettingsView: View {
                 }
             }
             Section("Folders that links may open") {
-                ForEach(s.boardOpenFolders, id: \.self) { folder in
+                ForEach(s.linkOpenFolders, id: \.self) { folder in
                     HStack {
                         Text(folder).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("Remove") {
-                            set("boardOpenFolders", .array(s.boardOpenFolders.filter { $0 != folder }.map { .string($0) }))
+                            set("linkOpenFolders", .array(s.linkOpenFolders.filter { $0 != folder }.map { .string($0) }))
                         }
                     }
                 }
@@ -229,6 +228,13 @@ struct SettingsView: View {
                 Text("Off: the next time meum starts, it ends every terminal that kept running and opens fresh shells.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Resume Claude sessions after a reboot", isOn: plainBool("resumeClaude") { $0.resumeClaude })
+                Picker("Workspace without icon or colour", selection: Binding(get: { s.agentIconAsk }, set: { set("agentIconAsk", .string($0.rawValue)) })) {
+                    Text("Claude sets them").tag(MSettings.AgentIconAsk.set)
+                    Text("Claude may set them").tag(MSettings.AgentIconAsk.suggest)
+                    Text("Claude isn't told").tag(MSettings.AgentIconAsk.never)
+                }
+                Text("What meum tells the Claude session in a workspace that has no icon or colour. Sets them: asked at every prompt until it has. May: told once when the session starts.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 if let v = updates.appUpdate {
@@ -291,7 +297,7 @@ struct SettingsView: View {
         .frame(minWidth: 480, minHeight: 400)
         .onAppear {
             configPath = s.ghosttyConfigPath ?? ""
-            openSuffixes = s.boardOpenSuffixes.joined(separator: ", ")
+            openSuffixes = s.linkOpenSuffixes.joined(separator: ", ")
             loadHooks()
         }
     }
@@ -328,13 +334,13 @@ struct SettingsView: View {
         p.allowsMultipleSelection = false
         p.message = "Choose a folder that meum://open links may open files from"
         if p.runModal() == .OK, let url = p.url {
-            set("boardOpenFolders", .array((s.boardOpenFolders + [url.path]).map { .string($0) }))
+            set("linkOpenFolders", .array((s.linkOpenFolders + [url.path]).map { .string($0) }))
         }
     }
 
     private func commitOpenSuffixes() {
         let list = LinkOpen.normalizedSuffixes(openSuffixes)
-        set("boardOpenSuffixes", .array(list.map { .string($0) }))
+        set("linkOpenSuffixes", .array(list.map { .string($0) }))
         openSuffixes = list.joined(separator: ", ")
     }
 

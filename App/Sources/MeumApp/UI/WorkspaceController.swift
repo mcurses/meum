@@ -26,6 +26,9 @@ final class WorkspaceController: NSObject, SidebarHost {
     let offerView = OfferView(frame: .zero)
     private(set) var cardViews: [UUID: TerminalCardView] = [:]
     private(set) var shownWorkspaceID: UUID?
+    /// Workspace id -> the card zoomed to fill the workspace's whole area (⇧⌘↩), its other cards hidden. In memory
+    /// only; the zoom ends when the focus moves to another card or the card is gone.
+    private var zoomedCards: [UUID: UUID] = [:]
     private let emptyHint = NSTextField(labelWithString: "")
     private let fixedFrame: CGRect?
     /// The screen's visible frame when the window last matched it: a window still that size follows screen changes.
@@ -308,6 +311,7 @@ final class WorkspaceController: NSObject, SidebarHost {
             }
         }
         prunePark()
+        zoomedCards = zoomedCards.filter { store.state.workspace($0.key).flatMap { zoomedCard(in: $0) } != nil }
         let targets = targetFrames(for: ws)
         var newCards: Set<UUID> = []
         var liveSessions: Set<String>?
@@ -610,8 +614,26 @@ final class WorkspaceController: NSObject, SidebarHost {
         let area = NSRect(x: g + sw + g, y: g, width: max(100, b.width - (g + sw + g) - g),
                           height: max(100, b.height - 2 * g))
         out[.area] = area
-        for (id, r) in layoutWorkspace(ws)?.frames(in: area, gap: g) ?? [:] { out[.card(id)] = r }
+        if let z = zoomedCard(in: ws) {
+            out[.card(z)] = area
+        } else {
+            for (id, r) in layoutWorkspace(ws)?.frames(in: area, gap: g) ?? [:] { out[.card(id)] = r }
+        }
         return out
+    }
+
+    /// The card that fills the workspace: zoomed, still there, still focused, and not the only card.
+    func zoomedCard(in ws: Workspace?) -> UUID? {
+        guard let ws, let z = zoomedCards[ws.id], ws.focusedCardID == z, ws.card(z) != nil, ws.cards.count > 1
+        else { return nil }
+        return z
+    }
+
+    /// Zooms the focused card to fill the workspace's area, or back to its place in the layout.
+    func toggleZoom() {
+        guard let ws = selectedWorkspace, let card = ws.focusedCardID, ws.cards.count > 1 else { NSSound.beep(); return }
+        zoomedCards[ws.id] = zoomedCard(in: ws) == nil ? card : nil
+        reconcile(animate: true)
     }
 
     /// The workspace as laid out right now: with the ratios of a divider drag in progress.
@@ -652,7 +674,11 @@ final class WorkspaceController: NSObject, SidebarHost {
             if let r { pairs.append((v, r, currentFrames[ObjectIdentifier(v)] == nil)) }
         }
         for (id, v) in cardViews {
-            if let r = targets[.card(id)] { pairs.append((v, r, fadeIn.contains(id))) }
+            // a card without a frame is hidden behind a zoomed card; it fades in again when the zoom ends
+            guard let r = targets[.card(id)] else { v.isHidden = true; continue }
+            let wasHidden = v.isHidden
+            v.isHidden = false
+            pairs.append((v, r, fadeIn.contains(id) || wasHidden))
         }
         finishAnimation()
         layoutDividers(targets)
@@ -953,7 +979,7 @@ final class WorkspaceController: NSObject, SidebarHost {
                                agents: agents.summary(forWorkspace: ws), branch: ex?.branch,
                                status: ex?.status.map { SidebarStatus(key: $0.key, value: $0.entry.value, color: $0.entry.color,
                                                                      url: $0.entry.url) } ?? [],
-                               directory: ws.focusedCard?.selectedTab.cwd ?? ws.cwd, metadata: ws.metadata ?? [:],
+                               directory: ws.focusedCard?.selectedTab.cwd ?? ws.cwd,
                                ports: ex?.ports ?? [], group: ws.group,
                                labels: ws.labels ?? [])
         }
@@ -1014,7 +1040,7 @@ final class WorkspaceController: NSObject, SidebarHost {
     }
 
     /// Asks whether links of a new kind may open from status entries (yes: this one opens and later ones of the kind
-    /// open without asking). A debug instance answers from `DebugControl.linkSchemeAnswer` instead.
+    /// open without asking). A debug instance records the question and answers no.
     var confirmLinkScheme: (_ scheme: String, _ url: URL, _ workspace: String) -> Bool = { scheme, url, workspace in
         let alert = NSAlert()
         let risky = StatusLink.alwaysAsk[scheme]

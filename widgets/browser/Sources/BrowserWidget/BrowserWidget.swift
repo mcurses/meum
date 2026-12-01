@@ -18,8 +18,10 @@ public func meumWidgetMain() -> UnsafeMutableRawPointer {
 ///   {"action": "screenshot"} -> {"png": base64}
 /// State: {"url", "title", "loading", "errors": [the last console errors and uncaught exceptions]}.
 /// Console errors are also published as `widget.event` {kind: "console", level, message}.
+/// A link or `window.open` that asks for a new window (`target="_blank"`) opens in the default browser, for http(s)
+/// addresses; anything else such a request names is dropped.
 @MainActor
-final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKScriptMessageHandler, NSTextFieldDelegate {
+final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSTextFieldDelegate {
     let host: MeumWidgetHost
     let root = FlippedRoot()
     let web: WKWebView
@@ -61,6 +63,7 @@ final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKScriptM
         super.init()
         config.userContentController.add(WeakHandler(self), name: "meum")
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.isInspectable = true   // right-click > Inspect Element (Safari's Web Inspector)
         web.allowsBackForwardNavigationGestures = true
         build()
@@ -178,6 +181,23 @@ final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKScriptM
             record("error", msg)
             webView.loadHTMLString(Self.page(title: "Could not load", body: msg), baseURL: nil)
         }
+    }
+
+    // MARK: new windows
+
+    /// WebKit asks for a new web view when a link or script targets a new window; without one it drops the request.
+    /// The widget has no windows of its own, so http(s) goes to the default browser (WebKit asks only after a click,
+    /// as `javaScriptCanOpenWindowsAutomatically` is off).
+    nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                             for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        MainActor.assumeIsolated {
+            if let url = navigationAction.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            } else {
+                record("warn", "a new window for \(navigationAction.request.url?.absoluteString ?? "(no address)") was not opened")
+            }
+        }
+        return nil
     }
 
     // MARK: console

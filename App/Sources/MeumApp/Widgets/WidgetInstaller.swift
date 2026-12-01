@@ -18,6 +18,8 @@ final class WidgetInstaller {
     var stopHelper: ((String) -> Void)?
     private(set) var catalog: WidgetCatalog?
     private(set) var catalogURL: String?
+    /// Set when the last catalog had entries this meum skipped, or a newer format (Settings shows it).
+    private(set) var catalogNotice: String?
 
     static var arch: String {
         #if arch(arm64)
@@ -161,10 +163,17 @@ final class WidgetInstaller {
             }
             data = d
         }
-        let c: WidgetCatalog
-        do { c = try JSONDecoder().decode(WidgetCatalog.self, from: data) } catch {
+        let decoded: WidgetCatalog.Decoded
+        do { decoded = try WidgetCatalog.decode(data) } catch {
             throw InstallError(description: "catalog at \(urlString) is not a meum widget catalog: \(error)")
         }
+        let c = decoded.catalog
+        for s in decoded.skipped { Log.info("widget catalog: skipped \(s)") }
+        if decoded.newerFormat { Log.info("widget catalog: format \(c.version), this meum reads \(WidgetCatalog.formatVersion)") }
+        catalogNotice = decoded.newerFormat || !decoded.skipped.isEmpty
+            ? (decoded.skipped.isEmpty ? "The library has a newer format; some widgets may need a newer meum."
+               : "\(decoded.skipped.count) widget(s) in the library need a newer meum.")
+            : nil
         catalog = c
         catalogURL = urlString
         return c
@@ -199,7 +208,7 @@ final class WidgetInstaller {
             o["helper"] = w.helper.map { .bool($0) } ?? .null
             return .object(o)
         }
-        return ["url": .string(catalogURL ?? ""), "widgets": .array(entries)]
+        return ["url": .string(catalogURL ?? ""), "widgets": .array(entries), "notice": catalogNotice.map { .string($0) } ?? .null]
     }
 
     // MARK: install

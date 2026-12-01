@@ -49,7 +49,7 @@ public enum CLI {
       workspace select|close <ws>
       workspace rename <ws> <name>
       workspace color <ws> <HEX|none>
-      workspace meta [list] [--workspace WS]  the workspace's key/value labels
+      workspace meta [list] [--workspace WS]  key/value data other tools keep on the workspace (not shown)
       workspace meta set <key> <value> [--workspace WS]   set one ("board.project acme/shop")
       workspace meta unset <key> [--workspace WS]
       workspace labels [<label>...|none] [--workspace WS]
@@ -696,6 +696,7 @@ public enum CLI {
             try p.expectPositionals([], command: "meum widget catalog")
             ctx.show(try ctx.rpc(MeumMethod.widgetCatalog)) { r in
                 var lines = ["catalog: \(r["url"]?.stringValue ?? "?")"]
+                if let n = r["notice"]?.stringValue { lines.append("note: \(n) (details in meum.log)") }
                 for w in r["widgets"]?.arrayValue ?? [] {
                     let state = w["runs"]?.boolValue == false ? (w["needsMeum"]?.stringValue.map { "needs meum \($0)" } ?? "not for this meum")
                         : w["update"]?.boolValue == true ? "update \(w["installedVersion"]?.stringValue ?? "?") -> \(w["version"]?.stringValue ?? "?")"

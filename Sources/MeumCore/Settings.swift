@@ -24,6 +24,16 @@ public struct Settings: Codable, Equatable, Sendable {
         case clear
     }
 
+    /// How meum asks the Claude session in a workspace without an icon or colour to give it one.
+    public enum AgentIconAsk: String, Codable, Sendable, CaseIterable {
+        /// Asked at session start and with every prompt, to set them now without asking, until both are set.
+        case set
+        /// Told once, at session start, that it may set them.
+        case suggest
+        /// Not told.
+        case never
+    }
+
     /// Points between cards and around the edges.
     public var cardGap: Double = 12
     public var cornerRadius: Double = 12
@@ -34,7 +44,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var sidebarShowBranch: Bool = true   // git branch of the focused tab's folder
     public var sidebarShowDirectory: Bool = false   // the focused tab's folder
     public var sidebarShowStatus: Bool = true   // `status.set` entries
-    public var sidebarShowMetadata: Bool = false   // `workspace.setMeta` labels
     public var sidebarShowPorts: Bool = true   // ports the tabs' processes listen on (dev servers)
     public var sidebarShowAgentDots: Bool = true   // one dot per Claude session
     public var sidebarShowShortcuts: Bool = true   // the ⌘1…⌘9 hints
@@ -45,8 +54,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var statusLinkSchemes: [String] = []
     /// Folders a `meum://open?path=…` link from another app may open files from (in their default app), and the
     /// suffixes it may open. The user's trust decision: set only in Settings, never over the socket.
-    public var boardOpenFolders: [String] = []
-    public var boardOpenSuffixes: [String] = ["md", "txt", "pdf"]
+    /// (Named boardOpen… until 0.5.7; settings saved under the old names are read, see `init(from:)`.)
+    public var linkOpenFolders: [String] = []
+    public var linkOpenSuffixes: [String] = ["md", "txt", "pdf"]
     /// Height of the widget card under the sidebar, unless `widgetHeightAuto`.
     public var widgetHeight: Double = 150
     /// The widget card takes the hosted widget's own height (150 when it has none).
@@ -57,7 +67,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Where the widget library's catalog comes from.
     public var widgetCatalogURL: String = Settings.defaultWidgetCatalogURL
     public static let defaultWidgetCatalogURL = "https://raw.githubusercontent.com/mcurses/meum-widgets/main/catalog.json"
-    /// Widgets signed (Developer ID) by these teams load without a pinned hash. Default: Max's team.
+    /// Widgets signed (Developer ID) by these teams load without a pinned hash. Default: the publisher's team.
     public var widgetTeamIDs: [String] = ["XHXWK3RG86"]
     /// Load any widget, verified or not (for people building widgets).
     public var widgetDeveloperMode: Bool = false
@@ -67,6 +77,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var wallpaper: Bool = true
     /// The Liquid Glass variant.
     public var liquidStyle: LiquidStyle = .regular
+    /// Default suggest: a new user's agents learn they may set icon and colour, and act without asking only once the
+    /// user has chosen that.
+    public var agentIconAsk: AgentIconAsk = .suggest
     /// The focused card's frame: how much of the workspace colour it keeps (1 full colour, 0 grey) and how strong
     /// it is (its opacity).
     public var focusFrameSaturation: Double = 1
@@ -133,15 +146,19 @@ public struct Settings: Codable, Equatable, Sendable {
         sidebarShowBranch = v(.sidebarShowBranch, d.sidebarShowBranch)
         sidebarShowDirectory = v(.sidebarShowDirectory, d.sidebarShowDirectory)
         sidebarShowStatus = v(.sidebarShowStatus, d.sidebarShowStatus)
-        sidebarShowMetadata = v(.sidebarShowMetadata, d.sidebarShowMetadata)
         sidebarShowPorts = v(.sidebarShowPorts, d.sidebarShowPorts)
         sidebarShowAgentDots = v(.sidebarShowAgentDots, d.sidebarShowAgentDots)
         sidebarShowShortcuts = v(.sidebarShowShortcuts, d.sidebarShowShortcuts)
         sidebarShowPin = v(.sidebarShowPin, d.sidebarShowPin)
         sidebarShowIcons = v(.sidebarShowIcons, d.sidebarShowIcons)
         statusLinkSchemes = v(.statusLinkSchemes, d.statusLinkSchemes)
-        boardOpenFolders = v(.boardOpenFolders, d.boardOpenFolders)
-        boardOpenSuffixes = v(.boardOpenSuffixes, d.boardOpenSuffixes)
+        // renamed after 0.5.7 (boardOpen… -> linkOpen…): a settings file of an older meum keeps its folders
+        let legacy = try? decoder.container(keyedBy: LegacyKey.self)
+        func old<T: Decodable>(_ name: String) -> T? { (try? legacy?.decodeIfPresent(T.self, forKey: LegacyKey(name))) ?? nil }
+        linkOpenFolders = (try? c.decodeIfPresent([String].self, forKey: .linkOpenFolders)) ?? nil
+            ?? old("boardOpenFolders") ?? d.linkOpenFolders
+        linkOpenSuffixes = (try? c.decodeIfPresent([String].self, forKey: .linkOpenSuffixes)) ?? nil
+            ?? old("boardOpenSuffixes") ?? d.linkOpenSuffixes
         widgetHeight = v(.widgetHeight, d.widgetHeight)
         widgetHeightAuto = v(.widgetHeightAuto, d.widgetHeightAuto)
         widgetOrder = v(.widgetOrder, d.widgetOrder)
@@ -152,6 +169,7 @@ public struct Settings: Codable, Equatable, Sendable {
         // settings from before the switch existed: the pinned wallpaper was part of "glass" only
         wallpaper = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaper)) ?? nil ?? (background == .glass)
         liquidStyle = v(.liquidStyle, d.liquidStyle)
+        agentIconAsk = v(.agentIconAsk, d.agentIconAsk)
         focusFrameSaturation = v(.focusFrameSaturation, d.focusFrameSaturation)
         focusFrameOpacity = v(.focusFrameOpacity, d.focusFrameOpacity)
         glassBlur = v(.glassBlur, d.glassBlur)
@@ -170,6 +188,15 @@ public struct Settings: Codable, Equatable, Sendable {
         showStartHint = v(.showStartHint, d.showStartHint)
         setupOffered = v(.setupOffered, d.setupOffered)
     }
+}
+
+/// A settings file key that is no longer a property (read once, when migrating).
+private struct LegacyKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init(_ s: String) { stringValue = s }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
 }
 
 extension StatePaths {

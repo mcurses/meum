@@ -57,8 +57,6 @@ struct SidebarItem: Equatable {
     var status: [SidebarStatus] = []
     /// The focused tab's folder.
     var directory: String? = nil
-    /// `workspace.setMeta` labels, by key.
-    var metadata: [String: String] = [:]
     /// TCP ports the workspace's tab processes listen on.
     var ports: [Int] = []
     /// Its sidebar group.
@@ -72,7 +70,6 @@ struct SidebarDisplay: Equatable {
     var branch = true
     var directory = false
     var status = true
-    var metadata = false
     var ports = true
     var agentDots = true
     var shortcuts = true
@@ -84,7 +81,6 @@ struct SidebarDisplay: Equatable {
         branch = s.sidebarShowBranch
         directory = s.sidebarShowDirectory
         status = s.sidebarShowStatus
-        metadata = s.sidebarShowMetadata
         ports = s.sidebarShowPorts
         agentDots = s.sidebarShowAgentDots
         shortcuts = s.sidebarShowShortcuts
@@ -96,8 +92,7 @@ struct SidebarDisplay: Equatable {
     var textInset: CGFloat { icons ? 36 : 16 }
 
     func hasSubtitle(_ i: SidebarItem) -> Bool {
-        (branch && i.branch != nil) || (directory && i.directory != nil) || (status && !i.status.isEmpty)
-            || (metadata && !i.metadata.isEmpty) || (ports && !i.ports.isEmpty)
+        (branch && i.branch != nil) || (directory && i.directory != nil) || (status && !i.status.isEmpty) || (ports && !i.ports.isEmpty)
     }
 }
 
@@ -676,13 +671,6 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
                 if end > start {
                     statusHits.append((NSRect(x: start, y: r.minY + 20, width: end - start, height: 18), item.id, st.key))
                 }
-            }
-        }
-        if display.metadata {
-            for (k, v) in item.metadata.sorted(by: { $0.key < $1.key }) {
-                if line.length > 0 { add("  ·  ", NSColor(white: 1, alpha: 0.25)) }
-                add(k + " ", dim)
-                add(v, NSColor(white: 1, alpha: item.selected ? 0.85 : 0.7))
             }
         }
         let para = NSMutableParagraphStyle()

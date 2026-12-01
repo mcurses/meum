@@ -393,6 +393,16 @@ final class WidgetManager {
     /// offered id must not reach another widget through its folder name).
     func entry(manifestID id: String) -> Entry? { scan().first { $0.id == id } }
 
+    /// The installed widget `id` when it is enabled and its library loads (trust checked, as for a tab); nil
+    /// otherwise, so a caller can fall back instead of opening a tab that only says it did not load.
+    func loadableEntry(_ id: String) -> Entry? {
+        guard let e = entry(manifestID: id), !e.disabled else { return nil }
+        do { _ = try registration(e); return e } catch {
+            Log.info("widget \(id) not used: \(error)")
+            return nil
+        }
+    }
+
     /// The view of a widget tab, making its widget instance the first time.
     func tileView(tab: UUID, widget id: String) -> NSView {
         if let t = tiles[tab] { return t.container }

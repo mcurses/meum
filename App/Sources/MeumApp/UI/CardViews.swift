@@ -298,6 +298,8 @@ final class StartHintView: NSView {
          "Type a few letters of its name, folder or Claude session. Return with nothing typed takes you back to where you were."),
         ("Drag a tab onto a card's edge to split it.",
          "Or onto another card to move it there. Double-click the gap between two cards to even them out."),
+        ("⇧⌘↩ lets one card fill the workspace.",
+         "The other cards wait behind it. Press it again, or move to another card, and they come back."),
         ("⌘-click or ⇧-click selects several workspaces.",
          "Then right-click to put them in a group. A group folds away with a click on its name."),
         ("The dots tell you what Claude is up to.",

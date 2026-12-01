@@ -115,6 +115,7 @@ enum CLIRender {
         if rows.isEmpty { return "no workspaces" }
         return rows.map { w in
             var l = (w["selected"]?.boolValue == true ? "* " : "  ") + short(w["id"]?.stringValue ?? "?") + "  " + (w["name"]?.stringValue ?? "(unnamed)")
+            l += "  " + (w["color"]?.stringValue ?? "no colour") + "  " + (w["icon"]?.stringValue ?? "no icon")
             if w["pinned"]?.boolValue == true { l += "  [pinned]" }
             if let cwd = w["cwd"]?.stringValue, !cwd.isEmpty { l += "  \(cwd)" }
             return l

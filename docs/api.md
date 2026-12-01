@@ -8,8 +8,10 @@ a request `{"id": 1, "method": "workspace.list", "params": {…}}` gets `{"id": 
 `{"id": 1, "error": {"code", "message"}}`. Error codes: `parse_error`, `invalid_request`, `method_not_found`,
 `invalid_params`, `not_found`, `conflict`, `unavailable`, `forbidden`, `internal`. `system.ping` lists the methods
 a running meum serves; a client should ask before it relies on a newer one. Changes are additions only: a new
-method, a new optional parameter with a default, a new field in an answer. The one removal so far: 0.5.5 dropped
-`tab.sendText` (keystrokes through zmx); `tab.paste` types into a tab.
+method, a new optional parameter with a default, a new field in an answer, a new setting. Removals so far: 0.5.5
+dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); after 0.5.7 the setting
+`sidebarShowMetadata` went and `boardOpenFolders`/`boardOpenSuffixes` became `linkOpenFolders`/`linkOpenSuffixes`,
+all three still answered for one release (Settings, below).
 
 The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
 whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
@@ -17,7 +19,15 @@ whether it is the app in front, say), and it stays the same across any rename of
 `meum://open?path=<absolute path, percent-encoded>` opens that file in its default app, without bringing meum
 forward, and only when the file (symlinks resolved) lies under a folder the user listed in Settings ▸ "Folders that
 links may open" and has an allowed suffix (default `md`, `txt`, `pdf`); anything else is refused with one log
-line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get` but not set over the socket.
+line. `linkOpenFolders` and `linkOpenSuffixes` can be read with `settings.get` but not set over the socket.
+The link `meum://settings?pane=<pane>` opens Settings at that pane (`widgets`, `shortcuts`, `hooks`; without `pane`, at
+the top) and does nothing else; an unknown pane is refused with one log line. A widget's "Update" entry opens
+`meum://settings?pane=widgets`, where meum's widget library updates it.
+
+A ⌘-click on a localhost link opens it beside the terminal in the widget `io.github.mcurses.meum.browser`, when
+that is installed, enabled and loads (otherwise in the system browser): meum sends `{"navigate": URL}` to a
+browser tab already open in another card of the workspace, or opens a new one with the configuration
+`{"url": URL}`. A widget with that id takes both.
 
 ## Methods
 
@@ -41,7 +51,7 @@ line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get`
 - `workspace.setColor`: `{id, color}`: `#rrggbb`, or null to clear.
 - `workspace.setIcon`: `{id, icon}`: an emoji or up to two characters, `sf:<symbol>`, or null / "none" to clear.
 - `workspace.setLabels`: `{id, labels: [string]}`: chips on the workspace's sidebar row (at most 4, 24 characters each; empty clears).
-- `workspace.setMeta`: `{id, key, value | null}` sets or removes one label; `{id, metadata: {key: value | null}}` several. Frozen since 0.5.5: kept as is, not grown.
+- `workspace.setMeta`: `{id, key, value | null}` sets or removes one entry; `{id, metadata: {key: value | null}}` several. Key-value data that other tools keep on a workspace and read back from `workspace.list` and `workspace.changed`, such as which dashboard a workspace links to (`<tool>.<key>` keys by convention). meum itself does not show it.
 - `workspace.setGroup`: `{id | ids: [ws…], group | null}`: into a group (at its end), or out of theirs.
 - `workspace.pin`: `{id, pinned?}` (default true): a pinned workspace stays at the top of the sidebar.
 - `workspace.markRead`: `{id}`: marks every Claude session in the workspace read (blue dots go grey).
@@ -75,7 +85,7 @@ line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get`
 
 ### settings
 
-- `settings.get`: `{key?}` -> `{settings, path}` or `{key, value}`. Keys and ranges: SettingsJSON.swift. The look's tuning keys (cardGap, cornerRadius, liquidStyle, focusFrameSaturation, focusFrameOpacity, glassBlur, glassTint, solidColor, background) and the sidebar's sidebarShowMetadata and sidebarShowIcons are frozen since 0.5.5: kept, and no new tuning key is added. boardOpenFolders and boardOpenSuffixes (what a meum://open link may open) are readable here and refused by settings.set.
+- `settings.get`: `{key?}` -> `{settings, path}` or `{key, value}`. Keys: Settings, below. The look's tuning keys (cardGap, cornerRadius, liquidStyle, focusFrameSaturation, focusFrameOpacity, glassBlur, glassTint, solidColor, background) and the sidebar's sidebarShowIcons are frozen since 0.5.5: kept, and no new tuning key is added.
 - `settings.set`: `{key, value}` -> `{key, value}` (the stored value); publishes `settings.changed`. The widget trust keys are read-only here (`forbidden`).
 
 ### status
@@ -90,10 +100,10 @@ line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get`
 - `widget.enable`: `{id, enabled?}` (default true) -> like `widget.list`.
 - `widget.send`: `{tab | widget, message}` -> the widget's reply (any JSON). Waits for the widget (async).
 - `widget.screenshot`: `{tab | widget, path?}` -> `{png: base64}` or, with `path`, `{path}`. Asks the widget, else draws its view.
-- `widget.catalog`: `{}` -> `{url, widgets: [catalog entry + installed, installedVersion, update, runs]}`. Fetches the catalog (async).
+- `widget.catalog`: `{}` -> `{url, widgets: [catalog entry + installed, installedVersion, update, runs], notice}`. Fetches the catalog (async). It is read entry by entry: an entry this meum cannot read is left out and logged, and `notice` (else null) says so, or that the catalog's format is newer than this meum's.
 - `widget.install`: `{id}` -> like `widget.list`. Downloads, checks the sha256, installs and pins (async).
 - `widget.update`: `{id}` -> like `widget.list`. Installs the catalog's newer version (async).
-- `widget.remove`: `{id, data?}` -> like `widget.list`. Removes the widget (with `data: true` also its data folder).
+- `widget.remove`: `{id, data?}` -> like `widget.list`. Removes the widget (with `data: true` also its data folder). A widget keeps its settings and state in its data folder (`host.dataDirectory`, `MEUM_WIDGET_DATA` for its helper: `<state dir>/widgets/<id>/`), never in its own `.meumwidget` folder: an install or update replaces that folder whole, and only `widget.remove` with `data: true` deletes the data folder.
 - `widget.allow`: `{id}` -> always `forbidden`: trusting a widget is done in Settings ▸ Widgets only (meum opens it there).
 - `widget.offer`: `{path}` -> `{state: "offered"|"installed"|"refused", id?, team?, reason?}`. Another program offers a signed `.meumwidget` folder; meum checks it and asks the person with a card under the sidebar, and installs it itself on their Install. Nothing is copied or trusted by the call. The outcome shows later in `widget.list`.
 
@@ -104,11 +114,11 @@ line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get`
 
 ### agent
 
-- `agent.hook`: `{tab, tty?, configDir?, projectDir?, payload}`: one Claude Code hook event, as `meum-hook` sends it; drives the agent dots. `projectDir` is the folder the session was started in, where a resume after a reboot starts it again. `tty` is the terminal the hook ran on; when it isn't the tab's own (the pty of its zmx session) the answer is `{outcome: "foreign"}` and nothing is recorded.
+- `agent.hook`: `{tab, tty?, configDir?, projectDir?, payload}` -> `{outcome, noIcon?, noColor?, ask?}`: one Claude Code hook event, as `meum-hook` sends it; drives the agent dots. `projectDir` is the folder the session was started in, where a resume after a reboot starts it again. `tty` is the terminal the hook ran on; when it isn't the tab's own (the pty of its zmx session) the answer is `{outcome: "foreign"}` and nothing is recorded. While the tab's workspace has no icon or no colour, the answer adds `noIcon: true` and/or `noColor: true`, and `ask`, the `agentIconAsk` setting: `set` on `SessionStart` and every `UserPromptSubmit`, `suggest` on `SessionStart` only, nothing with `never`. `meum-hook` turns them into a line for the session.
 
 ### events
 
-- `events.subscribe`: `{after?, types?}`: turns the connection into a stream of `{seq, type, data}` lines (types: docs/api.md). `after` resumes from a seq while the ring buffer still holds it; `types` filters by pattern (`tab.*`).
+- `events.subscribe`: `{after?, types?}` -> `{subscribed, seq, gap, replayed}`: turns the connection into a stream of `{seq, type, data}` lines (types: docs/api.md). The answer comes first: `seq` is the last event's seq, `replayed` how many held events follow before live ones, `gap` true when `after` is older than the oldest one held (events were missed). `after` resumes from a seq while the buffer still holds it (the last 1024 events); `types` filters by pattern (`tab.*`). A reader that takes no line for 5 seconds is cut off; reconnect with `after`.
 
 ## Events
 
@@ -133,3 +143,54 @@ line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get`
 - `agent.hook`: `{tab, configDir, payload}`: a raw hook event, as received.
 - `widget.loaded`: `{id, version}`: a native widget loaded.
 - `widget.event`: `{widget, tab, data}`: a widget published an event of its own.
+
+## Settings
+
+The keys of `settings.get` and `settings.set` (generated from `SettingsJSON.documented`).
+
+- `cardGap`: number 0…48, the gap between cards.
+- `cornerRadius`: number 0…32, the cards' corner radius.
+- `sidebarWidth`: number 160…480.
+- `sidebarCollapsed`: bool, the sidebar shows as the narrow rail.
+- `widgetHeight`: number 40…800 or `"auto"`, the height of the widget card under the sidebar.
+- `widgetOrder`: [widget id], top to bottom within each group (workspace widgets above global ones).
+- `widgetCatalogURL`: `"https://…"`, the widget library's catalog.json (null restores the default); read-only here.
+- `widgetTeamIDs`: [Team ID], Developer ID teams whose signed widgets load without a pinned hash; read-only here.
+- `widgetDeveloperMode`: bool, load unverified widgets too; read-only here.
+- `background`: `"glass"` (also `"tint"`), `"vibrancy"`, `"liquid"` or `"solid"`.
+- `wallpaper`: bool, the pinned wallpaper under the material.
+- `liquidStyle`: `"regular"` or `"clear"`.
+- `agentIconAsk`: `"set"`, `"suggest"` (default) or `"never"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all.
+- `focusFrameSaturation`: number 0…1, the focused card's frame: 1 the workspace colour, 0 grey.
+- `focusFrameOpacity`: number 0…1.
+- `glassBlur`: number 0…40.
+- `glassTint`: number 0…1.
+- `solidColor`: `"#rrggbb"`.
+- `fontFamily`: string or null.
+- `fontSize`: number 6…48.
+- `terminalTheme`: string or null, a bundled Ghostty theme's name.
+- `ghosttyConfigPath`: string or null, an extra Ghostty config file loaded after meum's own.
+- `linkEditor`: string or null, the bundle id of the app ⌘-clicked files open in (null: each file's default app).
+- `gapsCatchClicks`: bool, clicks in the gaps between cards stay in meum.
+- `reattachSessions`: bool, reattach running terminal sessions at launch.
+- `resumeClaude`: bool, resume Claude Code sessions after a reboot.
+- `shortcuts`: {action id: `"cmd+shift+r"` or null}, every action's combination in effect (null: none); setting it takes an object of the actions to change. One action alone: the key `shortcut.<action id>`, set to a combination, `"none"` (no shortcut) or null (the default).
+- `checkUpdates`: bool, the daily release check.
+- `showStartHint`: bool, the one-line hint at the bottom of the window, until closed.
+- `statusLinkSchemes`: [scheme], link schemes besides http(s) a status entry's click opens without asking; added when the user says yes in meum; read-only here.
+- `linkOpenFolders`: [absolute folder], folders a `meum://open?path=…` link may open files from (default none); read-only here, changed in Settings ▸ Folders that links may open.
+- `linkOpenSuffixes`: [suffix], the suffixes such a link may open, lowercase without dot (default md, txt, pdf); read-only here like linkOpenFolders.
+- `sidebarShowBranch`: bool, a sidebar row shows the git branch.
+- `sidebarShowDirectory`: bool, … the directory.
+- `sidebarShowStatus`: bool, … status entries.
+- `sidebarShowPorts`: bool, … listening ports.
+- `sidebarShowAgentDots`: bool, … the agents' dots.
+- `sidebarShowShortcuts`: bool, … the ⌘1…9 shortcut.
+- `sidebarShowPin`: bool, … the pin on pinned workspaces.
+- `sidebarShowIcons`: bool, … the workspace's icon before its name (the rail always shows it).
+
+Still answered, going away:
+
+- `sidebarShowMetadata`: removed after 0.5.7 with the row text it switched; reads false, and `settings.set` accepts a bool and changes nothing. Goes in the release after next.
+- `boardOpenFolders`: renamed after 0.5.7: reads `linkOpenFolders`. Goes in the release after next.
+- `boardOpenSuffixes`: renamed after 0.5.7: reads `linkOpenSuffixes`. Goes in the release after next.

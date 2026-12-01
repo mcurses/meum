@@ -2,7 +2,7 @@
 //
 //  - merges into the existing "hooks" object, never replaces other hooks, keeps member order and spelling
 //  - idempotent: an existing meum-hook entry is left alone (or has its command path updated in place)
-//  - settings.json symlinks (e.g. ~/.claude-work pointing at ~/.claude/settings.json) are followed:
+//  - settings.json symlinks (e.g. ~/.claude-two pointing at ~/.claude/settings.json) are followed:
 //    the real file is edited once, never replaced by a regular file
 //  - every write is preceded by a timestamped backup next to the real file
 //  - `plan` never touches the disk; only `apply` writes

@@ -2,7 +2,7 @@ import XCTest
 @testable import MeumControl
 
 final class HookInstallerTests: XCTestCase {
-    /// Shaped like Max's real settings.json: 2-space indent, trailing newline, unrelated keys, existing hooks
+    /// Shaped like a real settings.json: 2-space indent, trailing newline, unrelated keys, existing hooks
     /// including matchers, non-ASCII-free but with escapes and slashes.
     static let fixture = """
     {
@@ -368,7 +368,7 @@ final class HookInstallerTests: XCTestCase {
     func testSymlinkedSettingsAreFollowedAndKeptAsLinks() throws {
         let root = temp()
         let main = configDir(Self.fixture, in: root, name: ".claude")
-        let other = configDir(nil, in: root, name: ".claude-work")
+        let other = configDir(nil, in: root, name: ".claude-two")
         try FileManager.default.createSymbolicLink(atPath: other + "/settings.json", withDestinationPath: main + "/settings.json")
         let i = installer(home: root)
 
@@ -398,7 +398,7 @@ final class HookInstallerTests: XCTestCase {
     func testDiscoverConfigDirs() throws {
         let home = temp()
         _ = configDir("{}", in: home, name: ".claude")
-        _ = configDir("{}", in: home, name: ".claude-work")
+        _ = configDir("{}", in: home, name: ".claude-two")
         let creds = configDir(nil, in: home, name: ".claude-spare")
         TestSupport.write("{}", to: creds + "/.credentials.json")
         _ = configDir(nil, in: home, name: ".claude-empty")
@@ -406,7 +406,7 @@ final class HookInstallerTests: XCTestCase {
         _ = configDir("{}", in: home, name: ".other")
         TestSupport.write("{}", to: home + "/.claude.json")
         let found = HookInstaller.discoverConfigDirs(home: home).map { ($0 as NSString).lastPathComponent }
-        XCTAssertEqual(found, [".claude", ".claude-spare", ".claude-work"])
+        XCTAssertEqual(found, [".claude", ".claude-spare", ".claude-two"])
     }
 
     func testScriptStateComparesTheInstalledCopy() throws {

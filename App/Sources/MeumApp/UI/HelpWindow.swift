@@ -59,6 +59,7 @@ struct HelpView: View {
                 Section("Getting started") {
                     bullet("A workspace is one project: its cards sit side by side, and each card holds tabs (terminals, or widgets such as a browser).")
                     bullet("New tabs, splits and widgets are in the Terminal menu; every shortcut is next to its menu item and can be changed in Settings ▸ Shortcuts.")
+                    bullet("Terminal ▸ Zoom Card (⇧⌘↩) lets the focused card fill the workspace; press it again, or move to another card, to bring the others back.")
                     bullet("Drag a tab onto another card to move it, or onto a card's edge to split it. Double-click the gap between two cards to make them the same size.")
                     bullet("Workspace ▸ Go to Workspace… (⌘P) finds a workspace or a tab as you type: part of its name, folder, group, labels or Claude session name. Return goes there; with nothing typed, Return goes back to the workspace you were in before.")
                     bullet("In the sidebar, ⌘-click and ⇧-click select several workspaces; right-click for groups, colour and pin. Workspace ▸ New Workspace (or +) adds one.")
@@ -108,6 +109,7 @@ struct HelpView: View {
                     Text(socket).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     bullet("Another app can bring a Claude session's tab to the front with the link meum://focus?claude=ID, or with `meum tab focus --claude-id ID`. `meum tree` shows each session's id.")
                     bullet("Any app can open a file in its default app with the link meum://open?path=/absolute/path (a button on a web page that opens a local brief in your Markdown reader, say), but only when the file lies in a folder listed under Settings ▸ Folders that links may open and has one of the allowed suffixes (md, txt, pdf unless you change them).")
+                    bullet("The link meum://settings?pane=widgets opens Settings at Widgets (also shortcuts, hooks); a widget's Update entry can use it.")
                     if let copied { Text("Copied the \(copied) to the clipboard.").font(.caption).foregroundStyle(.secondary) }
                 }
                 .id(HelpWindowController.Topic.cli.rawValue)

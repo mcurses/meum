@@ -100,7 +100,7 @@ EOF
 # Signing. An ad-hoc signature has no identity, so macOS pins privacy grants (screen recording,
 # accessibility) to the binary's hash and drops them on every rebuild. A stable certificate makes the
 # designated requirement `identifier "io.github.mcurses.meum" and certificate leaf = H"…"`, which
-# survives rebuilds. Default: Max's local self-signed certificate; MEUM_SIGN_IDENTITY overrides it
+# survives rebuilds. Default: the maintainer's local self-signed certificate; MEUM_SIGN_IDENTITY overrides it
 # (later a "Developer ID Application: …" identity for builds shared with others). Falls back to ad-hoc
 # when the identity is missing.
 SIGN_IDENTITY="${MEUM_SIGN_IDENTITY:-Max Studanski Local Code Signing}"

@@ -244,9 +244,9 @@ final class CLITests: XCTestCase {
     }
 
     func testResumeCommand() throws {
-        let tabJSON = #"{"id":"t","agent":{"sessionID":"abc-123","configDir":"\#(home!)/.claude-work","cwd":"/Users/dev/code/meum"}}"#
+        let tabJSON = #"{"id":"t","agent":{"sessionID":"abc-123","configDir":"\#(home!)/.claude-two","cwd":"/Users/dev/code/meum"}}"#
         let r = meum(["resume-command", tabJSON])
-        XCTAssertEqual(r.out, "cd /Users/dev/code/meum && CLAUDE_CONFIG_DIR=\(home!)/.claude-work claude --resume abc-123")
+        XCTAssertEqual(r.out, "cd /Users/dev/code/meum && CLAUDE_CONFIG_DIR=\(home!)/.claude-two claude --resume abc-123")
         let def = meum(["resume-command", "-"], stdin: #"{"sessionID":"s","configDir":"\#(home!)/.claude","cwd":"/w"}"#)
         XCTAssertEqual(def.out, "cd /w && claude --resume s")
         XCTAssertEqual(meum(["resume-command", #"{"id":"t"}"#]).code, 1)
@@ -357,7 +357,7 @@ final class CLITests: XCTestCase {
 
     func testHooksSymlinkedDirsAreReportedOnceAndFollowed() throws {
         let a = writeSettings(".claude", HookInstallerTests.fixture)
-        let w = home + "/.claude-work"
+        let w = home + "/.claude-two"
         try FileManager.default.createDirectory(atPath: w, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: w + "/settings.json", withDestinationPath: a + "/settings.json")
         let st = meum(["hooks", "status"])

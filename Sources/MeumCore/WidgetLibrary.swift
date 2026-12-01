@@ -84,6 +84,51 @@ public struct WidgetCatalog: Codable, Equatable, Sendable {
 
     public func entry(_ id: String) -> Entry? { widgets.first { $0.id == id } }
 
+    /// The catalog format this meum reads. A newer catalog is still read entry by entry.
+    public static let formatVersion = 1
+
+    /// A catalog as read by `decode`: the entries this meum understands, one line per entry it skipped, and
+    /// whether the catalog's format is newer than this meum's.
+    public struct Decoded: Equatable, Sendable {
+        public var catalog: WidgetCatalog
+        public var skipped: [String]
+        public var newerFormat: Bool { catalog.version > WidgetCatalog.formatVersion }
+    }
+
+    /// Reads a catalog entry by entry: an entry this meum cannot decode (a field it doesn't know the shape of, from a
+    /// newer format) is skipped and named in `skipped`, so the rest of the library stays usable. Throws only when
+    /// the data is not a catalog at all (no `version` number or no `widgets` list).
+    public static func decode(_ data: Data) throws -> Decoded {
+        struct Shell: Decodable { var version: Int; var widgets: [Raw] }
+        struct Raw: Decodable {
+            let result: Result<Entry, Error>
+            let id: String?
+            init(from d: Decoder) throws {
+                result = Result { try Entry(from: d) }
+                id = try? d.container(keyedBy: Key.self).decode(String.self, forKey: .id)
+            }
+            enum Key: String, CodingKey { case id }
+        }
+        let shell = try JSONDecoder().decode(Shell.self, from: data)
+        var entries: [Entry] = [], skipped: [String] = []
+        for (i, raw) in shell.widgets.enumerated() {
+            switch raw.result {
+            case .success(let e): entries.append(e)
+            case .failure(let err): skipped.append("\(raw.id ?? "entry \(i + 1)"): \(Self.reason(err))")
+            }
+        }
+        return Decoded(catalog: WidgetCatalog(version: shell.version, widgets: entries), skipped: skipped)
+    }
+
+    private static func reason(_ e: Error) -> String {
+        switch e as? DecodingError {
+        case .keyNotFound(let k, _): return "no '\(k.stringValue)'"
+        case .typeMismatch(_, let c), .valueNotFound(_, let c):
+            return "'\(c.codingPath.last?.stringValue ?? "?")' has another shape"
+        default: return "\(e)"
+        }
+    }
+
     /// Whether this meum can run the entry: same API, a matching CPU, and not older than its `minMeum`.
     public static func runs(_ e: Entry, api: String, arch: String, meum: String? = nil) -> Bool {
         e.apiVersion == api && e.archs.contains(arch) && e.needsMeum(meum) == nil

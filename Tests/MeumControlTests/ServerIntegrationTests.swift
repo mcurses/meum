@@ -255,7 +255,7 @@ final class ServerIntegrationTests: XCTestCase {
 
     // MARK: agent.hook through the whole stack
 
-    static let sessionStart = #"{"session_id":"910c9ccf-0000-4000-8000-000000000001","transcript_path":"/Users/dev/.claude-work/projects/-Users-dev-code-app/910c9ccf-0000-4000-8000-000000000001.jsonl","cwd":"/Users/dev/code/meum","hook_event_name":"SessionStart","source":"startup"}"#
+    static let sessionStart = #"{"session_id":"910c9ccf-0000-4000-8000-000000000001","transcript_path":"/Users/dev/.claude-two/projects/-Users-dev-code-app/910c9ccf-0000-4000-8000-000000000001.jsonl","cwd":"/Users/dev/code/meum","hook_event_name":"SessionStart","source":"startup"}"#
 
     func testAgentHookRequestUpdatesTrackerAndEmitsEvents() throws {
         let stream = try h.client().subscribe(types: ["agent.*"], timeout: 5)
@@ -270,7 +270,7 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(raw.data["payload"]?["hook_event_name"], "SessionStart")
         let changed = try XCTUnwrap(try stream.next())
         XCTAssertEqual(changed.type, "agent.changed")
-        XCTAssertEqual(changed.data["agent"]?["configDir"], "/Users/dev/.claude-work")
+        XCTAssertEqual(changed.data["agent"]?["configDir"], "/Users/dev/.claude-two")
         XCTAssertEqual(h.agents.state(of: tab)?.phase, .idle)
     }
 
@@ -296,10 +296,10 @@ final class ServerIntegrationTests: XCTestCase {
         let sid = "910c9ccf-0000-4000-8000-000000000001"
 
         func event(_ name: String, _ extra: String = "") -> String {
-            #"{"session_id":"\#(sid)","transcript_path":"/Users/dev/.claude-work/projects/-x/\#(sid).jsonl","cwd":"/Users/dev/code/meum","hook_event_name":"\#(name)"\#(extra)}"#
+            #"{"session_id":"\#(sid)","transcript_path":"/Users/dev/.claude-two/projects/-x/\#(sid).jsonl","cwd":"/Users/dev/code/meum","hook_event_name":"\#(name)"\#(extra)}"#
         }
 
-        let r1 = fire(event("SessionStart", #","source":"startup""#), env: hookEnv(config: "/Users/dev/.claude-work"))
+        let r1 = fire(event("SessionStart", #","source":"startup""#), env: hookEnv(config: "/Users/dev/.claude-two"))
         XCTAssertEqual(r1.status, 0)
         // SessionStart: once meum took the event, two lines for the session's context (where it runs, what it may do)
         XCTAssertTrue(r1.stdout.hasPrefix("You are running in a tab of meum"), r1.stdout)
@@ -309,7 +309,7 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(try stream.next()?.data["agent"]?["phase"], "idle")
 
         // The state is visible and the env var arrived.
-        XCTAssertEqual(h.agents.state(of: tab)?.configDir, "/Users/dev/.claude-work")
+        XCTAssertEqual(h.agents.state(of: tab)?.configDir, "/Users/dev/.claude-two")
         XCTAssertEqual(h.agents.state(of: tab)?.sessionID, sid)
 
         XCTAssertEqual(fire(event("UserPromptSubmit", #","prompt_id":"p1","prompt":"say \"ok\" and a \\ backslash""#), env: hookEnv()).status, 0)
@@ -334,7 +334,7 @@ final class ServerIntegrationTests: XCTestCase {
         let hooks = h.handler.calls.filter { $0.method == "agent.hook" }
         XCTAssertEqual(hooks.count, 5)
         XCTAssertEqual(hooks[0].params["tab"], .string(tab))
-        XCTAssertEqual(hooks[0].params["configDir"], "/Users/dev/.claude-work")
+        XCTAssertEqual(hooks[0].params["configDir"], "/Users/dev/.claude-two")
         XCTAssertEqual(hooks[1].params["configDir"], .null, "unset CLAUDE_CONFIG_DIR is sent as null")
         XCTAssertEqual(hooks[1].params["payload"]?["prompt"], "say \"ok\" and a \\ backslash")
     }
@@ -401,7 +401,7 @@ final class ServerIntegrationTests: XCTestCase {
         h.agents.originCheck = { _, tty in tty == "ttys999" }   // the tab's terminal; this test runs on another
         let sid = "910c9ccf-0000-4000-8000-0000000000f0"
         let r = fire(#"{"session_id":"\#(sid)","cwd":"/tmp/x","hook_event_name":"SessionStart","source":"startup"}"#,
-                     env: hookEnv(config: "/Users/dev/.claude-work"))
+                     env: hookEnv(config: "/Users/dev/.claude-two"))
         XCTAssertEqual(r.status, 0)
         XCTAssertEqual(r.stdout, "")
         XCTAssertEqual(r.stderr, "")

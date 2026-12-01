@@ -4,10 +4,11 @@
 #   {"id":1,"method":"agent.hook","oneshot":true,
 #    "params":{"tab":$MEUM_TAB,"tty":<its terminal>,"configDir":$CLAUDE_CONFIG_DIR,"projectDir":$CLAUDE_PROJECT_DIR,"payload":<stdin>}}
 #
-# On SessionStart, once meum has taken the event, it also prints two lines Claude Code adds to the session's context: that it runs inside meum and
-# what it can do there (its own tab's labels; the workspace's shared name, icon, colour and labels), plus a line while
-# the workspace has no icon or colour. Facts only: rules
-# about who should change what belong to whatever configures the session, not to meum.
+# On SessionStart, once meum has taken the event, it prints lines Claude Code adds to the session's context: that it
+# runs inside meum, and what it can do there (its own tab's labels; the workspace's shared name, icon, colour and
+# labels). While meum's answer has `noIcon` or `noColor` true (docs/api.md, agent.hook), it adds a line about the
+# workspace's icon and colour, worded by the answer's `ask` (meum's agentIconAsk setting): `set` asks the session to set
+# them now, on SessionStart and every UserPromptSubmit until both are set; `suggest` tells it once that it may.
 #
 # Contract: silent otherwise (stdout would be injected into Claude's context for some events), always exit 0,
 # and never block Claude: no tab, no socket or a dead socket cost a few ms; a stuck server is cut off
@@ -60,14 +61,31 @@ case "$IN" in
   *'"hook_event_name":"SessionStart"'* | *'"hook_event_name": "SessionStart"'*)
     echo "You are running in a tab of meum, a terminal workspace app (tab $MEUM_TAB, workspace ${MEUM_WORKSPACE:-?}); \`meum help\` lists what you can do from here."
     echo "You may put up to four short labels on your own tab saying what you are doing (\`meum tab labels <label>...\`, \`none\` clears them). The workspace's name, icon, colour and labels are shared by every tab in it (\`meum workspace rename|icon|color|labels\`)."
-    # what the workspace still lacks, as a fact (the answer's keys are sorted and compact)
-    case "$RESP" in
-      *'"noColor":true'*'"noIcon":true'*)
-        echo "This workspace has no icon and no colour yet: an SF Symbol for what the project is (\`meum workspace icon sf:<name>\`) and a colour distinct from its neighbours in the sidebar (\`meum workspace color ${MEUM_WORKSPACE:-<ws>} <HEX>\`)." ;;
-      *'"noIcon":true'*)
-        echo "This workspace has no icon yet: an SF Symbol for what the project is (\`meum workspace icon sf:<name>\`)." ;;
-      *'"noColor":true'*)
-        echo "This workspace has no colour yet: one distinct from its neighbours in the sidebar (\`meum workspace color ${MEUM_WORKSPACE:-<ws>} <HEX>\`)." ;;
-    esac ;;
+    ASK=1 ;;
+  *'"hook_event_name":"UserPromptSubmit"'* | *'"hook_event_name": "UserPromptSubmit"'*) ASK=1 ;;
+  *) ASK= ;;
 esac
+# what the workspace still lacks: each key matched on its own, with or without a space after the colon, so the
+# answer's key order doesn't matter
+if [ -n "$ASK" ]; then
+  NOICON=; NOCOLOR=
+  case "$RESP" in *'"noIcon":true'* | *'"noIcon": true'*) NOICON=1 ;; esac
+  case "$RESP" in *'"noColor":true'* | *'"noColor": true'*) NOCOLOR=1 ;; esac
+  WS="${MEUM_WORKSPACE:-<ws>}"
+  ICON="\`meum workspace icon sf:<name>\` (an SF Symbol for what this project is)"
+  COLOR="\`meum workspace color $WS <HEX>\` (a colour distinct from the others in \`meum workspace list\`)"
+  if [ -n "$NOICON" ] && [ -n "$NOCOLOR" ]; then LACK="no icon and no colour"; IT=them; CMDS="$ICON and $COLOR"
+  elif [ -n "$NOICON" ]; then LACK="no icon"; IT=it; CMDS="$ICON"
+  elif [ -n "$NOCOLOR" ]; then LACK="no colour"; IT=it; CMDS="$COLOR"
+  else LACK=; fi
+  # how meum asks (its agentIconAsk setting); an answer without "ask" (an older meum) counts as suggest
+  if [ -n "$LACK" ]; then
+    case "$RESP" in
+      *'"ask":"set"'* | *'"ask": "set"'*)
+        echo "meum: this workspace has $LACK yet. meum is set to have the agent in it set $IT: do so now, without asking, before you go on: $CMDS." ;;
+      *)
+        echo "meum: this workspace has $LACK yet. You may set $IT when you can tell what this project is: $CMDS." ;;
+    esac
+  fi
+fi
 exit 0

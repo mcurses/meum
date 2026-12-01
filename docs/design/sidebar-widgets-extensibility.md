@@ -1,7 +1,7 @@
 # Design: sidebar, widgets and extensibility
 
-Status: agreed direction (Max, 2026-11-02). Layer 0 (socket API, CLI) and layer 2 (native widgets, MeumKit) are
-built; the built-in sidebar does not use the public API yet. See "As built" at the end.
+Status: layer 0 (socket API, CLI) and layer 2 (native widgets, MeumKit) are built. The built-in sidebar reads the
+model in-process through a small protocol (`SidebarHost`), not over the public API. See "As built" at the end.
 
 ## Principles
 
@@ -11,9 +11,10 @@ built; the built-in sidebar does not use the public API yet. See "As built" at t
 2. **Extensible by default.** Anyone who wants more hooks it in. Nobody should have to fork meum or rewrite it
    because something can't be done. That is the opposite of cmux, which is only half extensible: there you
    replace the whole sidebar or nothing, and the extension API lacks basic actions.
-3. **meum uses its own extension API.** The built-in sidebar is an extension that ships with meum and uses the
-   same public interface a third party would. If the built-in sidebar can be written with the API, so can any
-   replacement.
+3. **meum aims to use its own extension API.** The aim: the built-in sidebar is an extension that ships with meum
+   and uses the same public interface a third party would, so if it can be written with the API, so can any
+   replacement. Not built that way: the built-in sidebar reads the model in-process through `SidebarHost`. What
+   holds is that everything it shows can also be read and changed over the socket.
 4. **One responsibility per part.** meum owns the workspaces and the sidebar. A widget such as Tamago owns only
    itself.
 
@@ -60,7 +61,7 @@ sequence number, so a consumer can resume where it left off.
 - create, select, rename, reorder, recolour, pin and close workspaces;
 - split, move and close panes and tabs;
 - start a command in a new tab;
-- send text to a tab;
+- paste text into a tab;
 - set status entries, progress and a log line on a workspace;
 - mark read or unread;
 - post a notification.
@@ -86,8 +87,8 @@ Not much, as long as it's there from day one. cmux pays dearly because its exten
 an app that wasn't designed for it.
 
 The real costs:
-- **API discipline.** Every feature is first an API call or event, then UI. Built-in features use the same calls.
-  This slows the first features a little and speeds up everything after.
+- **API discipline.** Every feature is first an API call or event, then UI. Built-in features should use the same calls
+  (the built-in sidebar does not yet, see principle 3). This slows the first features a little and speeds up everything after.
 - **Stability.** Once others build on the API we can't change it freely. Keep it small, version it from the start
   (`meum.v1`), and mark new parts experimental until they've settled.
 - **Documentation.** One reference page for the API and the event stream. It can mostly be generated from the
@@ -98,10 +99,8 @@ per release).
 
 ## Open questions
 
-- Which slots exist besides "under the sidebar": in the sidebar's header, a status line, a right-side panel?
-- Should layer 2 widgets load from bundles at runtime from the start, or only once a second native widget exists?
-- Since Tamago's background program is its own process anyway, should it talk to meum only over layer 0, keeping
-  its view a pure renderer of daemon state?
+- Which slots exist besides "under the sidebar": in the sidebar's header, a status line, a right-side panel? Still
+  open; widgets also open as tabs in a card.
 
 ## Widget protocol: what Tamago needs (from the Tamago session, 2026-11-02)
 
@@ -125,14 +124,8 @@ The Tamago session's preference, which we adopt: Tamago's daemon talks to meum o
 events), runs as a launchd agent (which ends cmux's "denied after restart" problem), and the view only renders
 daemon state.
 
-**Workspace data Tamago's remarks need from the API.** Not all of it is in v1 yet:
-- `id`, `title`, the selected workspace and selection changes over time: in v1;
-- the workspace cwd and all pane/tab cwds, to find transcripts: in v1 (tabs carry `cwd`);
-- `agent.hook` events with `transcript_path`: in v1, which makes transcript lookup exact;
-- unread, the latest notification text, the last submitted prompt and its time: unread is in v1; the prompt comes
-  from `UserPromptSubmit` hook events, and notification text is still open;
-- git branch, listening ports, description, colour: colour is in v1. **Branch, ports and description are open.**
-  The built-in sidebar wants them too.
+**Workspace data Tamago's remarks need from the API.** All in the API (docs/api.md) except one, still open: the
+latest notification text of a workspace.
 
 Dropped from Tamago when it runs in meum:
 - the "Claude Session Dots" menu item, which becomes a meum sidebar setting;
@@ -147,7 +140,7 @@ Dropped from Tamago when it runs in meum:
   `MeumWidgetRegistration` (manifest plus factory). It lives in `~/.local/share/meum/widgets/<name>.meumwidget/`
   (or `--widgets-dir` / `MEUM_WIDGETS_DIR`) with a `manifest.json` `{"id", "displayName", "library"}`. A file
   `disabled` in the folder skips it.
-- **Runtime loading, not compiled in.** This answers the open question above: Tamago lives in its own repo, so
+- **Runtime loading, not compiled in.** Tamago lives in its own repo, so
   compiling it in would make meum's build depend on it. Runtime loading is also the "nobody has to fork" promise.
 - **Stacked slots** (2026-11-02, second session): every enabled widget gets its own card under the sidebar, at
   sidebar width. The cards stack upward from the bottom edge, and the sidebar takes what is left above them. Each
@@ -215,12 +208,11 @@ Dropped from Tamago when it runs in meum:
   from MEUM_WORKSPACE / MEUM_TAB; outside meum it lists no tools. The tools are `meum_context`, `meum_open_widget`,
   `meum_widget_send`, `meum_widget_screenshot` (returns an image), `meum_close_tab`, `meum_set_status` and
   `meum_notify`. Whether to reuse a widget tab or open a new one is the session's call; `meum_context` lists the
-  workspace's widget tabs with their settings. Install: the `meum` plugin in this repo (a local directory marketplace), once per
-  profile: `CLAUDE_CONFIG_DIR=~/.claude-<profile> claude plugin marketplace add ~/code/meum` then
-  `... claude plugin install meum@meum --scope user`. It starts `$MEUM_CLI mcp`; meum sets `MEUM_CLI` in every tab
-  to its own bundled CLI, so an app outside /Applications works too (without it, as in a tab started by an older
-  meum, `/Applications/meum.app/Contents/Resources/bin/meum`). It holds no secret. After a change to `plugin/`, run
-  `claude plugin marketplace update meum && claude plugin update meum@meum` in each profile.
+  workspace's widget tabs with their settings. Install (the supported route): the first-launch sheet adds it per
+  Claude config folder, or by hand `claude mcp add --scope user meum -- meum mcp` (README). The `plugin/` folder is a
+  Claude Code plugin that starts the same server through `$MEUM_CLI mcp` (meum sets `MEUM_CLI` in every tab to its own
+  bundled CLI); it is not offered to users. Both at once would give a session the same tools twice; the sheet
+  therefore skips a config folder that already has the plugin enabled (`ClaudeSetup.hasMCP`). It holds no secret.
 - **The browser widget** (`widgets/browser`, tile scope) is not part of meum, but a separate widget built with
   `scripts/build-widget.sh widgets/browser BrowserWidget io.github.mcurses.meum.browser Browser tile`.
   - WKWebView with back, forward, reload and an address field (`:5173` means localhost).
@@ -295,7 +287,7 @@ Dropped from Tamago when it runs in meum:
 - **Helpers** (`App/Sources/MeumApp/Widgets/WidgetHelpers.swift`): `manifest.json`
   `"helper": {"command": "bin/daemon", "args": [], "keepAlive": true}`, with the command relative to the widget folder.
   - One per installed, enabled widget. It starts with meum, not with the widget's first card or tab.
-  - Environment: meum's own plus `MEUM_SOCKET`, `MEUM_WIDGET_ID` and `MEUM_WIDGET_DATA`; its working directory is the
+  - Environment: meum's own plus `MEUM_SOCKET`, `MEUM_WIDGET_ID`, `MEUM_WIDGET_DATA` and `MEUM_WIDGET_DIR`; its working directory is the
     data folder.
   - Output goes to `<state dir>/helpers/<id>.log`.
   - It runs in its own process group. Stopping it signals only that group (SIGTERM, SIGKILL after 3 s), and so does
@@ -314,10 +306,9 @@ Dropped from Tamago when it runs in meum:
 - meum gets no web-view tab kind. A browser could only ever be someone else's widget on meum's public API, never
   part of meum.
 - A dashboard tool starts with a health status entry under its own key prefix on the matching workspace, plus a
-  jump to its own window. A board widget comes later. It needs stacked widget slots, or a widget that can take a tiled
-  card, on meum's side; when is open.
-- Related gaps on meum's side: status entries have no click action (e.g. a `myboard://` URL), and MeumKit doesn't push
-  workspace-selection changes to widgets (they use the socket's event stream).
+  jump to its own window.
+- Closed since: stacked slots and tile widgets (roadmap below), a status entry's click (`status.set` with `url`, event
+  `status.clicked`, docs/api.md) and `workspaceDidChange` for widgets.
 
 ## Roadmap: where widgets live (2026-11-02)
 

@@ -4,7 +4,7 @@ import Foundation
 /// itself, and hands every other method here. Throw `ControlError` for coded errors (`not_found`,
 /// `invalid_params`, ...); any other thrown error becomes `{"code":"internal"}`.
 ///
-/// Method names and params are the contract in docs/design/architecture.md; `MeumMethod` lists them.
+/// Method names and params are the contract in docs/api.md (generated from `MeumMethod`, `MeumEvent` and `SettingsJSON`).
 public protocol ControlHandler: Sendable {
     func handle(method: String, params: JSON) async throws -> JSON
 }
@@ -40,7 +40,9 @@ public enum MeumMethod {
     public static let workspaceSetIcon = "workspace.setIcon"
     /// `{id, labels: [string]}`: chips on the workspace's sidebar row (at most 4, 24 characters each; empty clears).
     public static let workspaceSetLabels = "workspace.setLabels"
-    /// `{id, key, value | null}` sets or removes one label; `{id, metadata: {key: value | null}}` several. Frozen since 0.5.5: kept as is, not grown.
+    /// `{id, key, value | null}` sets or removes one entry; `{id, metadata: {key: value | null}}` several. Key-value data
+    /// that other tools keep on a workspace and read back from `workspace.list` and `workspace.changed`, such as which
+    /// dashboard a workspace links to (`<tool>.<key>` keys by convention). meum itself does not show it.
     public static let workspaceSetMeta = "workspace.setMeta"
     /// `{collapsed?}`: collapses or expands the sidebar (without `collapsed`: toggles). -> `{collapsed}`.
     public static let sidebarSetCollapsed = "sidebar.setCollapsed"
@@ -88,7 +90,7 @@ public enum MeumMethod {
     public static let tabMove = "tab.move"
     /// `{split, ratio}` -> `{split, ratio}`: the split's first share, 0.1…0.9 (clamped).
     public static let splitResize = "split.resize"
-    /// `{key?}` -> `{settings, path}` or `{key, value}`. Keys and ranges: SettingsJSON.swift. The look's tuning keys (cardGap, cornerRadius, liquidStyle, focusFrameSaturation, focusFrameOpacity, glassBlur, glassTint, solidColor, background) and the sidebar's sidebarShowMetadata and sidebarShowIcons are frozen since 0.5.5: kept, and no new tuning key is added. boardOpenFolders and boardOpenSuffixes (what a meum://open link may open) are readable here and refused by settings.set.
+    /// `{key?}` -> `{settings, path}` or `{key, value}`. Keys: Settings, below. The look's tuning keys (cardGap, cornerRadius, liquidStyle, focusFrameSaturation, focusFrameOpacity, glassBlur, glassTint, solidColor, background) and the sidebar's sidebarShowIcons are frozen since 0.5.5: kept, and no new tuning key is added.
     public static let settingsGet = "settings.get"
     /// `{key, value}` -> `{key, value}` (the stored value); publishes `settings.changed`. The widget trust keys are read-only here (`forbidden`).
     public static let settingsSet = "settings.set"
@@ -108,13 +110,18 @@ public enum MeumMethod {
     public static let widgetSend = "widget.send"
     /// `{tab | widget, path?}` -> `{png: base64}` or, with `path`, `{path}`. Asks the widget, else draws its view.
     public static let widgetScreenshot = "widget.screenshot"
-    /// `{}` -> `{url, widgets: [catalog entry + installed, installedVersion, update, runs]}`. Fetches the catalog (async).
+    /// `{}` -> `{url, widgets: [catalog entry + installed, installedVersion, update, runs], notice}`. Fetches the catalog
+    /// (async). It is read entry by entry: an entry this meum cannot read is left out and logged, and `notice` (else
+    /// null) says so, or that the catalog's format is newer than this meum's.
     public static let widgetCatalog = "widget.catalog"
     /// `{id}` -> like `widget.list`. Downloads, checks the sha256, installs and pins (async).
     public static let widgetInstall = "widget.install"
     /// `{id}` -> like `widget.list`. Installs the catalog's newer version (async).
     public static let widgetUpdate = "widget.update"
-    /// `{id, data?}` -> like `widget.list`. Removes the widget (with `data: true` also its data folder).
+    /// `{id, data?}` -> like `widget.list`. Removes the widget (with `data: true` also its data folder). A widget keeps
+    /// its settings and state in its data folder (`host.dataDirectory`, `MEUM_WIDGET_DATA` for its helper:
+    /// `<state dir>/widgets/<id>/`), never in its own `.meumwidget` folder: an install or update replaces that folder
+    /// whole, and only `widget.remove` with `data: true` deletes the data folder.
     public static let widgetRemove = "widget.remove"
     /// `{id}` -> always `forbidden`: trusting a widget is done in Settings ▸ Widgets only (meum opens it there).
     public static let widgetAllow = "widget.allow"
@@ -128,9 +135,9 @@ public enum MeumMethod {
     public static let updateCheck = "app.update.check"
     /// `{relaunch?}` -> as check, after installing; then meum restarts (unless relaunch is false). Async.
     public static let updateInstall = "app.update.install"
-    /// `{tab, tty?, configDir?, projectDir?, payload}`: one Claude Code hook event, as `meum-hook` sends it; drives the agent dots. `projectDir` is the folder the session was started in, where a resume after a reboot starts it again. `tty` is the terminal the hook ran on; when it isn't the tab's own (the pty of its zmx session) the answer is `{outcome: "foreign"}` and nothing is recorded.
+    /// `{tab, tty?, configDir?, projectDir?, payload}` -> `{outcome, noIcon?, noColor?, ask?}`: one Claude Code hook event, as `meum-hook` sends it; drives the agent dots. `projectDir` is the folder the session was started in, where a resume after a reboot starts it again. `tty` is the terminal the hook ran on; when it isn't the tab's own (the pty of its zmx session) the answer is `{outcome: "foreign"}` and nothing is recorded. While the tab's workspace has no icon or no colour, the answer adds `noIcon: true` and/or `noColor: true`, and `ask`, the `agentIconAsk` setting: `set` on `SessionStart` and every `UserPromptSubmit`, `suggest` on `SessionStart` only, nothing with `never`. `meum-hook` turns them into a line for the session.
     public static let agentHook = "agent.hook"
-    /// `{after?, types?}`: turns the connection into a stream of `{seq, type, data}` lines (types: docs/api.md). `after` resumes from a seq while the ring buffer still holds it; `types` filters by pattern (`tab.*`).
+    /// `{after?, types?}` -> `{subscribed, seq, gap, replayed}`: turns the connection into a stream of `{seq, type, data}` lines (types: docs/api.md). The answer comes first: `seq` is the last event's seq, `replayed` how many held events follow before live ones, `gap` true when `after` is older than the oldest one held (events were missed). `after` resumes from a seq while the buffer still holds it (the last 1024 events); `types` filters by pattern (`tab.*`). A reader that takes no line for 5 seconds is cut off; reconnect with `after`.
     public static let eventsSubscribe = "events.subscribe"
 
     /// Everything the server itself answers (the handler never sees these).

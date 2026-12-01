@@ -188,7 +188,7 @@ extension WorkspaceController {
 
     /// One divider view per split of the shown workspace, over the gap strips. Hit area: at least 8 pt.
     func layoutDividers(_ targets: [Slot: NSRect]) {
-        let ws = layoutWorkspace(selectedWorkspace)
+        let ws = zoomedCard(in: selectedWorkspace) == nil ? layoutWorkspace(selectedWorkspace) : nil
         let area = targets[.area] ?? root.bounds
         let dividers = ws?.dividers(in: area, gap: gap) ?? []
         let wanted = Set(dividers.map(\.splitID))

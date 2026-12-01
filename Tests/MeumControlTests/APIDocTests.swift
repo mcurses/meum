@@ -40,8 +40,10 @@ final class APIDocTests: XCTestCase {
         `{"id": 1, "error": {"code", "message"}}`. Error codes: `parse_error`, `invalid_request`, `method_not_found`,
         `invalid_params`, `not_found`, `conflict`, `unavailable`, `forbidden`, `internal`. `system.ping` lists the methods
         a running meum serves; a client should ask before it relies on a newer one. Changes are additions only: a new
-        method, a new optional parameter with a default, a new field in an answer. The one removal so far: 0.5.5 dropped
-        `tab.sendText` (keystrokes through zmx); `tab.paste` types into a tab.
+        method, a new optional parameter with a default, a new field in an answer, a new setting. Removals so far: 0.5.5
+        dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); after 0.5.7 the setting
+        `sidebarShowMetadata` went and `boardOpenFolders`/`boardOpenSuffixes` became `linkOpenFolders`/`linkOpenSuffixes`,
+        all three still answered for one release (Settings, below).
 
         The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
         whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
@@ -49,7 +51,15 @@ final class APIDocTests: XCTestCase {
         `meum://open?path=<absolute path, percent-encoded>` opens that file in its default app, without bringing meum
         forward, and only when the file (symlinks resolved) lies under a folder the user listed in Settings ▸ "Folders that
         links may open" and has an allowed suffix (default `md`, `txt`, `pdf`); anything else is refused with one log
-        line. `boardOpenFolders` and `boardOpenSuffixes` can be read with `settings.get` but not set over the socket.
+        line. `linkOpenFolders` and `linkOpenSuffixes` can be read with `settings.get` but not set over the socket.
+        The link `meum://settings?pane=<pane>` opens Settings at that pane (`widgets`, `shortcuts`, `hooks`; without `pane`, at
+        the top) and does nothing else; an unknown pane is refused with one log line. A widget's "Update" entry opens
+        `meum://settings?pane=widgets`, where meum's widget library updates it.
+
+        A ⌘-click on a localhost link opens it beside the terminal in the widget `io.github.mcurses.meum.browser`, when
+        that is installed, enabled and loads (otherwise in the system browser): meum sends `{"navigate": URL}` to a
+        browser tab already open in another card of the workspace, or opens a new one with the configuration
+        `{"url": URL}`. A widget with that id takes both.
 
         ## Methods
 
@@ -63,6 +73,10 @@ final class APIDocTests: XCTestCase {
         }
         s += "\n## Events\n\n`events.subscribe` streams `{\"seq\": n, \"type\": \"…\", \"data\": {…}}` lines.\n\n"
         for e in events { s += "- `\(e.name)`: \(e.doc)\n" }
+        s += "\n## Settings\n\nThe keys of `settings.get` and `settings.set` (generated from `SettingsJSON.documented`).\n\n"
+        for k in SettingsJSON.documented { s += "- `\(k.key)`: \(k.doc).\n" }
+        s += "\nStill answered, going away:\n\n"
+        for k in SettingsJSON.retired { s += "- `\(k.key)`: \(k.doc).\n" }
         return s
     }
 

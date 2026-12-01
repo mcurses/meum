@@ -143,33 +143,11 @@ public enum TerminalLinks {
             && parts.allSatisfy { !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) && Int($0)! <= 255 }
     }
 
-    /// Suffixes of files and bundles that run, install or act when opened: a click shows them in Finder instead.
-    public static let runnableSuffixes: Set<String> = [
-        "app", "command", "tool", "terminal", "pkg", "mpkg", "dmg", "webloc", "inetloc", "fileloc", "url", "workflow",
-        "scpt", "scptd", "applescript", "prefpane", "saver", "kext", "plugin", "shortcut", "jar", "sh", "zsh", "bash",
-        "fish", "py", "rb", "pl", "playground", "xcodeproj", "xcworkspace", "bundle", "framework", "appex", "qlgenerator",
-        "mdimporter", "service", "wdgt", "mailbundle", "photoslibrary", "musiclibrary", "fcpbundle",
-        // disk images, archives and installers mount, unpack or install on open
-        "iso", "img", "cdr", "sparseimage", "sparsebundle", "dmgpart", "jnlp", "action", "mobileconfig",
-        "mobileprovision", "provisionprofile", "xip", "zip", "tar", "tgz", "gz", "bz2", "xz", "7z", "rar", "cpio",
-        "aar", "safariextz", "itermcolors", "configprofile",
-        // location files connect to a server; workflows, remote desktops and scripts act too
-        "afploc", "ftploc", "vncloc", "mailloc", "smbloc", "nntploc", "atloc", "wflow", "rdp", "download", "tcl",
-        "tbz", "tbz2", "txz", "lz", "lzma", "zst", "z", "lha", "lzh", "sit", "sitx", "cab", "arj", "pax", "xar",
-        "pkpass", "systemextension", "dext", "installer", "osax", "component", "vst", "vst3", "au",
-    ]
-
     /// Terminal apps: as the app a text file opens in they would run it, not show it.
     public static let terminalApps: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "io.github.mcurses.meum",
         "net.kovidgoyal.kitty", "dev.warp.Warp-Stable", "org.alacritty", "com.github.wez.wezterm",
     ]
-
-    /// Whether opening the folder at `path` would launch or act rather than show its contents: a package
-    /// (`X.app`, a `.playground`) or a folder with a runnable suffix. Such a folder is shown in Finder.
-    public static func folderActsWhenOpened(_ path: String, isPackage: Bool) -> Bool {
-        isPackage || runnableSuffixes.contains((path as NSString).pathExtension.lowercased())
-    }
 
     // MARK: - Finding
 
@@ -275,37 +253,99 @@ public enum TerminalLinks {
         public let column: Int
         public let endRow: Int
         public let endColumn: Int
+        /// Per row from `row` to `endRow`: the column the link starts in on that row (after an indent, on a row a
+        /// program broke itself).
+        public var rowStarts: [Int] = []
+
+        public init(text: String, row: Int, column: Int, endRow: Int, endColumn: Int, rowStarts: [Int] = []) {
+            self.text = text; self.row = row; self.column = column; self.endRow = endRow; self.endColumn = endColumn
+            self.rowStarts = rowStarts.isEmpty ? [column] + Array(repeating: 0, count: max(0, endRow - row)) : rowStarts
+        }
+
+        /// The column the link starts in on `r`.
+        public func start(onRow r: Int) -> Int { r >= row && r - row < rowStarts.count ? rowStarts[r - row] : 0 }
     }
 
     /// Link candidates on a screen of `rows` (the viewport, one string per row, `columns` wide). A row whose text
     /// fills the width runs on into the next (the terminal wrapped it), so a long path is found whole.
-    public static func find(rows: [String], columns: Int) -> [Placed] {
+    ///
+    /// A program that lays out its own text (Claude Code, a Markdown renderer) breaks a word too long for a row with
+    /// a real line break, often a cell or two before the edge and with the next row indented. With `accepts` (does
+    /// this text resolve to a link?), such a break is joined too: when the row ends near the edge inside a word, the
+    /// next row's first word continues it, the joined word could not have fit on one row, and the joined link
+    /// resolves. Without `accepts`, only full rows are joined.
+    public static func find(rows: [String], columns: Int, accepts: ((String) -> Bool)? = nil) -> [Placed] {
         guard columns > 0 else { return [] }
+        // one logical line: its text and, per cell of that text, where the cell is on screen
+        struct Line { var text = ""; var cells: [(row: Int, column: Int)] = [] }
+        func append(_ line: inout Line, row: Int, from column: Int, _ part: Substring) {
+            line.text += part
+            var c = column
+            for ch in part {
+                for k in 0..<cellWidth(ch) { line.cells.append((row, c + k)) }
+                c += cellWidth(ch)
+            }
+        }
+        func lastWord(_ t: String) -> Substring { t[(t.lastIndex(where: \.isWhitespace).map { t.index(after: $0) } ?? t.startIndex)...] }
+
         var out: [Placed] = []
         var i = 0
         while i < rows.count {
-            let first = i
-            var text = rows[i]
-            while i + 1 < rows.count, width(of: rows[i].trimmingTrailingWhitespace) >= columns {
+            var line = Line()
+            append(&line, row: i, from: 0, Substring(rows[i]))
+            while i + 1 < rows.count,
+                  let next = continuation(line.text, row: rows[i].trimmingTrailingWhitespace, next: rows[i + 1],
+                                          columns: columns, lastWord: lastWord, accepts: accepts) {
+                // drop the row's trailing blanks (a full row has none), then add the next row after its indent
+                let trimmed = line.text.trimmingTrailingWhitespace
+                line.cells.removeLast(min(width(of: line.text[trimmed.endIndex...]), line.cells.count))
+                line.text = String(trimmed)
                 i += 1
-                text += rows[i]
+                append(&line, row: i, from: next.indentCells, next.rest)
             }
-            for f in find(in: text) {
-                let end = max(f.start, f.end - 1)
-                out.append(Placed(text: f.text, row: first + f.start / columns, column: f.start % columns,
-                                  endRow: first + end / columns, endColumn: end % columns))
+            for f in find(in: line.text) where f.start < line.cells.count {
+                let span = line.cells[f.start...min(max(f.start, f.end - 1), line.cells.count - 1)]
+                let first = span.first!, last = span.last!
+                let starts = (first.row...last.row).map { r in span.first { $0.row == r }?.column ?? 0 }
+                out.append(Placed(text: f.text, row: first.row, column: first.column, endRow: last.row,
+                                  endColumn: last.column, rowStarts: starts))
             }
             i += 1
         }
         return out
     }
 
+    /// Whether the logical line `text` (whose last row is `row`) runs on into `next`, and then the part of `next` that
+    /// continues it and the cells before that part. One rule for both kinds of break:
+    /// - a program's own break (tried first, as Claude Code fills the row to the edge too): the row ends inside a word
+    ///   at most two cells before the edge, the next row's first word after its indent continues it, the joined word
+    ///   could not have fit on one row, and a link across the break resolves (`accepts`);
+    /// - else a full row the terminal wrapped: the whole next row, from its first column.
+    static func continuation(_ text: String, row: Substring, next: String, columns: Int,
+                             lastWord: (String) -> Substring,
+                             accepts: ((String) -> Bool)?) -> (rest: Substring, indentCells: Int)? {
+        let softWrap: (rest: Substring, indentCells: Int)? = width(of: row) >= columns ? (Substring(next), 0) : nil
+        guard let accepts, let end = row.last, !end.isWhitespace, width(of: row) >= columns - 2 else { return softWrap }
+        let indent = next.prefix { $0 == " " }
+        let rest = next.dropFirst(indent.count)
+        guard let start = rest.first, !start.isWhitespace else { return softWrap }
+        let head = lastWord(String(row))
+        let tail = rest.prefix { !$0.isWhitespace }
+        // a word that fits on a row is moved to the next row whole, never cut
+        guard width(of: head) + width(of: tail) > columns - indent.count else { return softWrap }
+        let cut = lastWord(text.trimmingTrailingWhitespace.description)
+        // the joined word holds a link that reaches across the break and resolves
+        let crossing = find(in: String(cut + tail)).filter { $0.start < width(of: cut) && $0.end > width(of: cut) }
+        guard crossing.contains(where: { accepts($0.text) }) else { return softWrap }
+        return (rest, indent.count)
+    }
+
     /// The candidate covering cell `column` of `row`, if any.
-    public static func link(at row: Int, column: Int, rows: [String], columns: Int) -> Placed? {
-        find(rows: rows, columns: columns).first { p in
-            let start = p.row * columns + p.column, end = p.endRow * columns + p.endColumn
-            let at = row * columns + column
-            return at >= start && at <= end
+    public static func link(at row: Int, column: Int, rows: [String], columns: Int,
+                            accepts: ((String) -> Bool)? = nil) -> Placed? {
+        find(rows: rows, columns: columns, accepts: accepts).first { p in
+            guard row >= p.row, row <= p.endRow, column >= p.start(onRow: row) else { return false }
+            return row < p.endRow || column <= p.endColumn
         }
     }
 

@@ -17,7 +17,7 @@ final class GhosttyApp {
     private(set) var resourcesDir: String?
     private(set) var diagnostics: [String] = []
 
-    /// meum's defaults. Max's `~/.config/ghostty` is deliberately not read; an optional
+    /// meum's defaults. The user's `~/.config/ghostty` is deliberately not read; an optional
     /// `<state dir>/ghostty.conf` is loaded after these.
     static let defaultConfig = """
     font-size = 13

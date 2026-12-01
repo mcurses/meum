@@ -7,6 +7,9 @@ import MeumCore
 import UniformTypeIdentifiers
 
 extension WorkspaceController: SurfaceLinkHost {
+    /// The browser widget a ⌘-click on a localhost link opens beside the terminal, when it is installed, enabled and
+    /// loads; otherwise the system browser. What meum sends it is part of the control API (docs/api.md):
+    /// `{"navigate": URL}` to an open browser tab, or a new tab with the configuration `{"url": URL}`.
     static let browserWidgetID = "io.github.mcurses.meum.browser"
 
     /// Folders a relative path in `tab` is tried against: the shell's folder, then Claude's (where it was started,
@@ -86,21 +89,16 @@ extension WorkspaceController: SurfaceLinkHost {
         let bundleID: String?
     }
 
-    /// The app `path` opens in: the linkEditor setting for text, else the file's default app; a script, an app or
-    /// a file without a default app goes to a text editor, so a click never runs anything.
+    /// The app `path` opens in, by the allow-list in TerminalLinks.fileOpen: text in the linkEditor setting, else
+    /// its default app; a script in a text editor; an image, PDF or media file in its default app; anything else
+    /// only in Finder, so a click never runs, mounts or installs anything.
     func fileOpener(_ path: String) -> FileOpener {
         // a Finder alias opens its target; a symlink is judged by the file it points to
         guard let real = TerminalLinks.fileToOpen(atPath: path) else { return FileOpener(app: nil, name: "Finder", bundleID: nil) }
         let url = URL(fileURLWithPath: real)
         let rv = try? url.resourceValues(forKeys: [.contentTypeKey, .isPackageKey, .isExecutableKey])
-        let type = rv?.contentType
-        let isText = type.map { $0.conforms(to: .text) || $0.conforms(to: .sourceCode) } ?? true
-        let runnable = rv?.isPackage == true || rv?.isExecutable == true
-            || type.map { $0.conforms(to: .application) || $0.conforms(to: .executable) || $0.conforms(to: .script)
-                || $0.conforms(to: .package) || $0.conforms(to: .applicationBundle)
-                || $0.conforms(to: .diskImage) || $0.conforms(to: .archive) || $0.conforms(to: .internetLocation)
-                || $0.conforms(to: .bundle) } ?? false
-            || TerminalLinks.runnableSuffixes.contains(url.pathExtension.lowercased())
+        let kind = TerminalLinks.fileOpen(type: rv?.contentType, isExecutable: rv?.isExecutable == true,
+                                          isPackage: rv?.isPackage == true)
         func make(_ candidate: URL?) -> FileOpener {
             // an app that is not installed (one that came inside a cloned folder, say) is never handed the file
             let app = InstalledAppOpen.installed(candidate)
@@ -111,18 +109,21 @@ extension WorkspaceController: SurfaceLinkHost {
         // a terminal app as the editor would run a script it is handed, so it is ignored (the socket refuses it too)
         let chosen = settings.linkEditor.flatMap { TerminalLinks.terminalApps.contains($0) ? nil : $0 }
             .flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-        if isText, let chosen = InstalledAppOpen.installed(chosen) { return make(chosen) }
-        if runnable {
-            // a bundle or a binary is shown in Finder; a script opens as text
-            guard isText || type?.conforms(to: .script) == true else { return FileOpener(app: nil, name: "Finder", bundleID: nil) }
-            return make(InstalledAppOpen.installed(chosen) ?? textEditor)
-        }
-        if let app = NSWorkspace.shared.urlForApplication(toOpen: url) {
+        let editor = InstalledAppOpen.installed(chosen) ?? textEditor
+        switch kind {
+        case .finder:
+            return FileOpener(app: nil, name: "Finder", bundleID: nil)
+        case .textInEditor:
+            return make(editor)
+        case .text:
+            if InstalledAppOpen.installed(chosen) != nil { return make(chosen) }
+            guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return make(textEditor) }
             // a terminal app as the default for a text file would run it, not show it
             if let b = Bundle(url: app)?.bundleIdentifier, TerminalLinks.terminalApps.contains(b) { return make(textEditor) }
             return make(app)
+        case .view:
+            return make(NSWorkspace.shared.urlForApplication(toOpen: url))
         }
-        return make(isText ? textEditor : nil)
     }
 
 
@@ -163,7 +164,7 @@ extension WorkspaceController: SurfaceLinkHost {
     /// else a new card to the right. The keyboard stays in the terminal. Without the browser widget: the browser.
     func openBeside(_ url: URL, from tabID: UUID) {
         guard let ws = store.state.workspace(containingTab: tabID), let card = ws.card(containingTab: tabID),
-              let widgets, let entry = widgets.entry(Self.browserWidgetID) else {
+              let widgets, let entry = widgets.loadableEntry(Self.browserWidgetID) else {
             openURL(url)
             return
         }
@@ -178,7 +179,11 @@ extension WorkspaceController: SurfaceLinkHost {
                     if let prior { w.focusCard(prior) }
                 }
             }
-            if let (w, _) = try? widgets.target(tab: existing.id, widget: nil) { w.receive(message) { _ in } }
+            if let (w, _) = try? widgets.target(tab: existing.id, widget: nil) {
+                w.receive(message) { reply in
+                    if reply.contains("\"error\"") { Log.error("browser widget refused \(message): \(reply.prefix(300))") }
+                }
+            }
         } else {
             let config = (try? JSONSerialization.data(withJSONObject: ["url": url.absoluteString]))
                 .flatMap { String(data: $0, encoding: .utf8) }

@@ -12,7 +12,7 @@ final class ClaudeSetupTests: XCTestCase {
         cli = bin + "/meum"
         FileManager.default.createFile(atPath: cli, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
         FileManager.default.createFile(atPath: bin + "/meum-hook", contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
-        for d in [".claude", ".claude-work"] {
+        for d in [".claude", ".claude-two"] {
             try FileManager.default.createDirectory(atPath: home + "/" + d, withIntermediateDirectories: true)
             try Data("{}\n".utf8).write(to: URL(fileURLWithPath: home + "/" + d + "/settings.json"))
         }
@@ -29,8 +29,8 @@ final class ClaudeSetupTests: XCTestCase {
         let shell = ClaudeSetup.Shell(claude: "/usr/local/bin/claude", path: ["/usr/bin", home + "/.local/bin"])
         let offers = s.offers(shell: shell)
         XCTAssertEqual(offers.map(\.step), [.hooks, .mcp, .cli])
-        XCTAssertEqual(offers[0].configDirs, [home + "/.claude", home + "/.claude-work"])
-        XCTAssertTrue(offers[1].detail.contains("~/.claude and ~/.claude-work"), offers[1].detail)
+        XCTAssertEqual(offers[0].configDirs, [home + "/.claude", home + "/.claude-two"])
+        XCTAssertTrue(offers[1].detail.contains("~/.claude and ~/.claude-two"), offers[1].detail)
     }
 
     func testNoClaudeMeansNoMCPRowAndNoLocalBinMeansNoLink() {
@@ -40,25 +40,25 @@ final class ClaudeSetupTests: XCTestCase {
 
     func testMCPCountsAsThereByEntryOrByPlugin() throws {
         try write(".claude.json", #"{"mcpServers":{"meum":{"command":"x"}}}"#)
-        try write(".claude-work/settings.json", #"{"enabledPlugins":{"meum@meum":true}}"#)
+        try write(".claude-two/settings.json", #"{"enabledPlugins":{"meum@meum":true}}"#)
         let s = ClaudeSetup(home: home, cli: cli)
         XCTAssertEqual(s.needMCP(), [])
-        try write(".claude-work/settings.json", #"{"enabledPlugins":{"meum@meum":false}}"#)
-        XCTAssertEqual(s.needMCP(), [home + "/.claude-work"])
+        try write(".claude-two/settings.json", #"{"enabledPlugins":{"meum@meum":false}}"#)
+        XCTAssertEqual(s.needMCP(), [home + "/.claude-two"])
     }
 
     func testAddMCPSetsTheConfigDirOnlyForOtherProfiles() {
         let s = ClaudeSetup(home: home, cli: cli)
         var calls: [([String], String?)] = []
-        let out = s.addMCP(shell: .init(claude: "/bin/claude", path: ["/bin"]), dirs: [home + "/.claude", home + "/.claude-work"]) {
+        let out = s.addMCP(shell: .init(claude: "/bin/claude", path: ["/bin"]), dirs: [home + "/.claude", home + "/.claude-two"]) {
             _, args, env in
             calls.append((args, env["CLAUDE_CONFIG_DIR"]))
             return (0, "")
         }
         XCTAssertTrue(out.ok)
-        XCTAssertEqual(calls.map(\.1), [nil, home + "/.claude-work"])
+        XCTAssertEqual(calls.map(\.1), [nil, home + "/.claude-two"])
         XCTAssertEqual(calls[0].0, ["mcp", "add", "--scope", "user", "meum", "--", cli, "mcp"])
-        XCTAssertEqual(out.lines, ["~/.claude: ran claude mcp add --scope user meum", "~/.claude-work: ran claude mcp add --scope user meum"])
+        XCTAssertEqual(out.lines, ["~/.claude: ran claude mcp add --scope user meum", "~/.claude-two: ran claude mcp add --scope user meum"])
     }
 
     func testAddMCPReportsAFailure() {

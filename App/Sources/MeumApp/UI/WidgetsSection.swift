@@ -197,6 +197,7 @@ struct WidgetsSection: View {
                 updates.setCatalog(r)
                 show(r)
                 libraryState = library.isEmpty ? "The library is empty." : "From \(installer.catalogURL ?? "the catalog")"
+                if let n = installer.catalogNotice { libraryState += ". \(n)" }
             } catch {
                 libraryState = "Library unavailable: \(error)"
             }

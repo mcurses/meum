@@ -3,32 +3,8 @@
 //   settings.get {key?}         -> {"settings": {key: value…}, "path"} or {"key", "value"}
 //   settings.set {key, value}   -> {"key", "value"} (the stored, normalised value); event settings.changed {key, value}
 //
-// Keys and value types (ranges are enforced; out-of-range numbers are an error, not clamped):
-//   cardGap 0…48, cornerRadius 0…32, sidebarWidth 160…480, widgetHeight 40…800 | "auto",
-//   background "glass"(="tint")|"vibrancy"|"liquid"|"solid", wallpaper bool (the pinned wallpaper under the material),
-//   liquidStyle "regular"|"clear", focusFrameSaturation 0…1 (focused card frame: 1 workspace colour, 0 grey),
-//   focusFrameOpacity 0…1, glassBlur 0…40, glassTint 0…1, solidColor "#rrggbb",
-//   fontFamily string|null, fontSize 6…48, terminalTheme string|null (a bundled Ghostty theme's name), ghosttyConfigPath string|null,
-//   linkEditor string|null (bundle id of the app ⌘-clicked files open in; null: each file's default app), gapsCatchClicks bool,
-//   reattachSessions bool, resumeClaude bool, sidebarCollapsed bool, checkUpdates bool (daily release check),
-//   showStartHint bool (the one-line hint at the bottom of the window, until closed),
-//   sidebarShowBranch, sidebarShowDirectory, sidebarShowStatus, sidebarShowMetadata, sidebarShowPorts, sidebarShowAgentDots,
-//   sidebarShowShortcuts, sidebarShowPin, sidebarShowIcons bool   what a sidebar row shows besides the name
-//   widgetOrder [widget id…]   top to bottom within each group (workspace widgets above global ones)
-//   widgetCatalogURL "https://…"   the widget library's catalog.json (null restores the default)
-//   widgetTeamIDs [Team ID…]   Developer ID teams whose signed widgets load without a pinned hash
-//   widgetDeveloperMode bool   load unverified widgets too
-//   (the three widget* trust keys are read-only here: settings.set refuses them, Settings ▸ Widgets changes them)
-//   statusLinkSchemes [scheme…]   link schemes besides http(s) a status entry's click opens without asking; added
-//                               when the user says yes in meum, read-only here like the widget trust keys
-//   boardOpenFolders [absolute folder…]   folders a meum://open?path=… link may open files from (default none)
-//   boardOpenSuffixes [suffix…]   the suffixes it may open, lowercase without dot (default md, txt, pdf)
-//   (both are read-only here like the widget trust keys: settings.set refuses them, Settings ▸ "Folders that links may
-//   open" changes them)
-//   shortcuts {actionID: "cmd+shift+r" | null}   every action's combination in effect (null = none); setting it
-//                                               takes an object of the actions to change
-//   shortcut.<actionID> "cmd+shift+r" | "none" | null   one action; "none" removes its shortcut, null restores
-//                                               the default (MeumCore/Shortcuts.swift lists actions and syntax)
+// Every key, its values and ranges: `documented` below, which docs/api.md's Settings section is generated from (so the
+// release check holds the key names like method names). Ranges are enforced; out-of-range numbers are an error.
 import Foundation
 import MeumCore
 
@@ -39,11 +15,12 @@ public enum SettingsJSON {
     nonisolated(unsafe) public static var themeNames: (() -> [String])?
 
     public static let socketReadOnly: Set<String> = ["widgetDeveloperMode", "widgetTeamIDs", "widgetCatalogURL",
-                                                     "statusLinkSchemes", "boardOpenFolders", "boardOpenSuffixes"]
+                                                     "statusLinkSchemes", "linkOpenFolders", "linkOpenSuffixes",
+                                                     "boardOpenFolders", "boardOpenSuffixes"]
 
     /// The refusal a socket client gets for a read-only key.
     public static func socketRefusal(_ key: String) -> String {
-        if key == "boardOpenFolders" || key == "boardOpenSuffixes" {
+        if key.hasPrefix("linkOpen") || renamed[key] != nil {
             return "'\(key)' can't be changed from a program: which folders and file types a meum://open link may "
                 + "open is the user's decision, made only in meum's Settings ▸ Folders that links may open"
         }
@@ -59,14 +36,62 @@ public enum SettingsJSON {
             + "running in a tab can do it for you (`meum widget allow` is gone too; use the Allow button there)"
     }
 
-    public static let keys: [String] = [
-        "cardGap", "cornerRadius", "sidebarWidth", "sidebarCollapsed", "widgetHeight", "widgetOrder", "widgetCatalogURL", "widgetTeamIDs", "widgetDeveloperMode", "background", "wallpaper", "liquidStyle", "focusFrameSaturation", "focusFrameOpacity", "glassBlur", "glassTint",
-        "solidColor", "fontFamily", "fontSize", "terminalTheme", "ghosttyConfigPath", "linkEditor", "gapsCatchClicks", "reattachSessions",
-        "resumeClaude", "shortcuts", "checkUpdates", "showStartHint", "statusLinkSchemes", "boardOpenFolders", "boardOpenSuffixes",
-    ] + sidebarShowKeys
+    /// Every key `settings.get` lists, with what it holds; docs/api.md's Settings section is generated from this.
+    public static let documented: [(key: String, doc: String)] = [
+        ("cardGap", "number 0…48, the gap between cards"),
+        ("cornerRadius", "number 0…32, the cards' corner radius"),
+        ("sidebarWidth", "number 160…480"),
+        ("sidebarCollapsed", "bool, the sidebar shows as the narrow rail"),
+        ("widgetHeight", "number 40…800 or `\"auto\"`, the height of the widget card under the sidebar"),
+        ("widgetOrder", "[widget id], top to bottom within each group (workspace widgets above global ones)"),
+        ("widgetCatalogURL", "`\"https://…\"`, the widget library's catalog.json (null restores the default); read-only here"),
+        ("widgetTeamIDs", "[Team ID], Developer ID teams whose signed widgets load without a pinned hash; read-only here"),
+        ("widgetDeveloperMode", "bool, load unverified widgets too; read-only here"),
+        ("background", "`\"glass\"` (also `\"tint\"`), `\"vibrancy\"`, `\"liquid\"` or `\"solid\"`"),
+        ("wallpaper", "bool, the pinned wallpaper under the material"),
+        ("liquidStyle", "`\"regular\"` or `\"clear\"`"),
+        ("agentIconAsk", "`\"set\"`, `\"suggest\"` (default) or `\"never\"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all"),
+        ("focusFrameSaturation", "number 0…1, the focused card's frame: 1 the workspace colour, 0 grey"),
+        ("focusFrameOpacity", "number 0…1"),
+        ("glassBlur", "number 0…40"),
+        ("glassTint", "number 0…1"),
+        ("solidColor", "`\"#rrggbb\"`"),
+        ("fontFamily", "string or null"),
+        ("fontSize", "number 6…48"),
+        ("terminalTheme", "string or null, a bundled Ghostty theme's name"),
+        ("ghosttyConfigPath", "string or null, an extra Ghostty config file loaded after meum's own"),
+        ("linkEditor", "string or null, the bundle id of the app ⌘-clicked files open in (null: each file's default app)"),
+        ("gapsCatchClicks", "bool, clicks in the gaps between cards stay in meum"),
+        ("reattachSessions", "bool, reattach running terminal sessions at launch"),
+        ("resumeClaude", "bool, resume Claude Code sessions after a reboot"),
+        ("shortcuts", "{action id: `\"cmd+shift+r\"` or null}, every action's combination in effect (null: none); setting it takes an object of the actions to change. One action alone: the key `shortcut.<action id>`, set to a combination, `\"none\"` (no shortcut) or null (the default)"),
+        ("checkUpdates", "bool, the daily release check"),
+        ("showStartHint", "bool, the one-line hint at the bottom of the window, until closed"),
+        ("statusLinkSchemes", "[scheme], link schemes besides http(s) a status entry's click opens without asking; added when the user says yes in meum; read-only here"),
+        ("linkOpenFolders", "[absolute folder], folders a `meum://open?path=…` link may open files from (default none); read-only here, changed in Settings ▸ Folders that links may open"),
+        ("linkOpenSuffixes", "[suffix], the suffixes such a link may open, lowercase without dot (default md, txt, pdf); read-only here like linkOpenFolders"),
+        ("sidebarShowBranch", "bool, a sidebar row shows the git branch"),
+        ("sidebarShowDirectory", "bool, … the directory"),
+        ("sidebarShowStatus", "bool, … status entries"),
+        ("sidebarShowPorts", "bool, … listening ports"),
+        ("sidebarShowAgentDots", "bool, … the agents' dots"),
+        ("sidebarShowShortcuts", "bool, … the ⌘1…9 shortcut"),
+        ("sidebarShowPin", "bool, … the pin on pinned workspaces"),
+        ("sidebarShowIcons", "bool, … the workspace's icon before its name (the rail always shows it)"),
+    ]
+
+    public static let keys: [String] = documented.map(\.key)
+
+    /// Keys still answered for one release after they went away, so a reader can move on: what they read now.
+    public static let retired: [(key: String, doc: String)] = [
+        ("sidebarShowMetadata", "removed after 0.5.7 with the row text it switched; reads false, and `settings.set` accepts a bool and changes nothing. Goes in the release after next"),
+        ("boardOpenFolders", "renamed after 0.5.7: reads `linkOpenFolders`. Goes in the release after next"),
+        ("boardOpenSuffixes", "renamed after 0.5.7: reads `linkOpenSuffixes`. Goes in the release after next"),
+    ]
+    static let renamed = ["boardOpenFolders": "linkOpenFolders", "boardOpenSuffixes": "linkOpenSuffixes"]
 
     /// The sidebar row's show/hide switches.
-    public static let sidebarShowKeys: [String] = ["sidebarShowBranch", "sidebarShowDirectory", "sidebarShowStatus", "sidebarShowMetadata", "sidebarShowPorts", "sidebarShowAgentDots", "sidebarShowShortcuts", "sidebarShowPin", "sidebarShowIcons"]
+    public static let sidebarShowKeys: [String] = keys.filter { $0.hasPrefix("sidebarShow") }
 
     static let ranges: [String: ClosedRange<Double>] = [
         "cardGap": 0...48, "cornerRadius": 0...32, "sidebarWidth": 160...480, "widgetHeight": 40...800,
@@ -77,7 +102,9 @@ public enum SettingsJSON {
     static func str(_ s: String?) -> JSON { s.map { .string($0) } ?? .null }
 
     public static func value(_ s: Settings, _ key: String) -> JSON? {
+        if let now = renamed[key] { return value(s, now) }
         switch key {
+        case "sidebarShowMetadata": return .bool(false)
         case "cardGap": return num(s.cardGap)
         case "cornerRadius": return num(s.cornerRadius)
         case "sidebarWidth": return num(s.sidebarWidth)
@@ -92,6 +119,7 @@ public enum SettingsJSON {
         case "focusFrameSaturation": return num(s.focusFrameSaturation)
         case "focusFrameOpacity": return num(s.focusFrameOpacity)
         case "liquidStyle": return .string(s.liquidStyle.rawValue)
+        case "agentIconAsk": return .string(s.agentIconAsk.rawValue)
         case "glassBlur": return num(s.glassBlur)
         case "glassTint": return num(s.glassTint)
         case "solidColor": return .string(s.solidColor)
@@ -108,15 +136,14 @@ public enum SettingsJSON {
         case "sidebarShowBranch": return .bool(s.sidebarShowBranch)
         case "sidebarShowDirectory": return .bool(s.sidebarShowDirectory)
         case "sidebarShowStatus": return .bool(s.sidebarShowStatus)
-        case "sidebarShowMetadata": return .bool(s.sidebarShowMetadata)
         case "sidebarShowPorts": return .bool(s.sidebarShowPorts)
         case "sidebarShowAgentDots": return .bool(s.sidebarShowAgentDots)
         case "sidebarShowShortcuts": return .bool(s.sidebarShowShortcuts)
         case "sidebarShowPin": return .bool(s.sidebarShowPin)
         case "sidebarShowIcons": return .bool(s.sidebarShowIcons)
         case "statusLinkSchemes": return .array(s.statusLinkSchemes.map { .string($0) })
-        case "boardOpenFolders": return .array(s.boardOpenFolders.map { .string($0) })
-        case "boardOpenSuffixes": return .array(s.boardOpenSuffixes.map { .string($0) })
+        case "linkOpenFolders": return .array(s.linkOpenFolders.map { .string($0) })
+        case "linkOpenSuffixes": return .array(s.linkOpenSuffixes.map { .string($0) })
         case "shortcuts":
             return .object(Dictionary(uniqueKeysWithValues: Shortcuts.actions.map { a in
                 (a.id, Shortcuts.combo(a.id, in: s).map { .string($0.text) } ?? .null)
@@ -130,7 +157,7 @@ public enum SettingsJSON {
     }
 
     public static func object(_ s: Settings) -> JSON {
-        .object(Dictionary(uniqueKeysWithValues: keys.map { ($0, value(s, $0)!) }))
+        .object(Dictionary(uniqueKeysWithValues: (keys + retired.map(\.key)).map { ($0, value(s, $0)!) }))
     }
 
     /// Applies one key. Throws `invalid_params` for an unknown key or a bad value.
@@ -200,6 +227,11 @@ public enum SettingsJSON {
                 throw ControlError.invalidParams("'liquidStyle' must be regular or clear")
             }
             s.liquidStyle = st
+        case "agentIconAsk":
+            guard let a = v.stringValue.flatMap({ Settings.AgentIconAsk(rawValue: $0.lowercased()) }) else {
+                throw ControlError.invalidParams("'agentIconAsk' must be set, suggest or never")
+            }
+            s.agentIconAsk = a
         case "glassBlur": s.glassBlur = try number()
         case "glassTint": s.glassTint = try number()
         case "solidColor":
@@ -238,7 +270,6 @@ public enum SettingsJSON {
         case "sidebarShowBranch": s.sidebarShowBranch = try bool()
         case "sidebarShowDirectory": s.sidebarShowDirectory = try bool()
         case "sidebarShowStatus": s.sidebarShowStatus = try bool()
-        case "sidebarShowMetadata": s.sidebarShowMetadata = try bool()
         case "sidebarShowPorts": s.sidebarShowPorts = try bool()
         case "sidebarShowAgentDots": s.sidebarShowAgentDots = try bool()
         case "sidebarShowShortcuts": s.sidebarShowShortcuts = try bool()
@@ -250,18 +281,19 @@ public enum SettingsJSON {
                 throw ControlError.invalidParams("'statusLinkSchemes' needs a list of URL schemes other than http(s), file, shortcuts and x-apple.systempreferences (those are asked about every time)")
             }
             s.statusLinkSchemes = Array(NSOrderedSet(array: items)).compactMap { $0 as? String }
-        case "boardOpenFolders":
+        case "sidebarShowMetadata": _ = try bool()   // retired: accepted, changes nothing (`retired`)
+        case "linkOpenFolders":
             // reached by the Settings window only (the socket refuses the key before this)
             guard let items = v.isNull ? [] : v.arrayValue?.compactMap(\.stringValue),
                   items.allSatisfy({ $0.hasPrefix("/") }) else {
-                throw ControlError.invalidParams("'boardOpenFolders' needs a list of absolute folder paths")
+                throw ControlError.invalidParams("'linkOpenFolders' needs a list of absolute folder paths")
             }
-            s.boardOpenFolders = Array(NSOrderedSet(array: items)).compactMap { $0 as? String }
-        case "boardOpenSuffixes":
+            s.linkOpenFolders = Array(NSOrderedSet(array: items)).compactMap { $0 as? String }
+        case "linkOpenSuffixes":
             guard let items = v.isNull ? [] : v.arrayValue?.compactMap(\.stringValue) else {
-                throw ControlError.invalidParams("'boardOpenSuffixes' needs a list of suffixes")
+                throw ControlError.invalidParams("'linkOpenSuffixes' needs a list of suffixes")
             }
-            s.boardOpenSuffixes = LinkOpen.normalizedSuffixes(items.joined(separator: " "))
+            s.linkOpenSuffixes = LinkOpen.normalizedSuffixes(items.joined(separator: " "))
         case "shortcuts":
             guard let o = v.objectValue else { throw ControlError.invalidParams("'shortcuts' needs an object {actionID: combination}") }
             for (id, c) in o { try setShortcut(&s, id: id, value: c) }

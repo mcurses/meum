@@ -80,7 +80,7 @@ window, and nothing in Tamago knows the difference.
 ### Run
 
 ```sh
-cd ~/code/meum/spikes/tamago-sidebar
+cd spikes/tamago-sidebar                     # the spike folder (removed since; in git history)
 ./build.sh                                   # re-copies Tamago's sources (read-only), checks them, builds
 build/TamagoInMeum.app/Contents/MacOS/TamagoInMeum --autoquit 30 --selftest > logs/run.log
 #   --material glass|vibrancy|liquid|solid  --feed cmux|fixture  --daemon live|fixture

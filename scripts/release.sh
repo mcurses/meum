@@ -11,24 +11,26 @@
 # --publish adds one commit "meum <version>" with this build's files on top of the public repo's main (the
 # private history is never pushed), pushes it, and creates the GitHub release v<version> with the DMG (what
 # running copies update from). --notes FILE gives the release text, else GitHub generates it.
+# --publish is how releases are made today: everything happens on this Mac.
 # --tag runs the same checks and the gate, then pushes that public commit and the tag v<version> on it, and builds
-# nothing: GitHub Actions (.github/workflows/release.yml) builds, signs, notarizes and publishes from the tag, with
-# docs/releases/<version>.md as the release text. --publish is the fallback that does all of it on this Mac (after a
-# failed Actions run too: the public commit and tag already pushed are reused).
+# nothing, for a GitHub Actions run (.github/workflows/release.yml) to build, sign, notarize and publish from the tag
+# with docs/releases/<version>.md as the release text. That workflow starts by hand only until the signing secrets are
+# set, so --tag refuses while its tag trigger is off: a public commit and tag with no release behind them helps nobody.
+# Once it is on, --publish stays the fallback (after a failed Actions run too: the public commit and tag are reused).
 # --zmx-protocol-change lets --publish ship a zmx wire protocol other than the last public release's
 # (scripts/zmx-protocol). --meumkit-break lets a MeumKit or control API change that is not an addition through
 # (scripts/interface-diff).
 # --no-gate publishes without a release gate (MEUM_RELEASE_GATE, below).
 # --prebuilt signs and notarizes the build/meum.app that scripts/setup.sh --release, MEUM_VERSION=<version>
 # MEUM_URL_SCHEME=1 scripts/build-app.sh release and scripts/api-smoke made from this same checkout just before
-# (Actions: the build runs in steps without the signing secrets, only signing in a step with them).
+# (the release workflow: the build runs in steps without the signing secrets, only signing in a step with them).
 #
 # Usage: scripts/release.sh <version>          e.g. scripts/release.sh 0.2.0
 #   MEUM_RELEASE_IDENTITY   signing identity (default: the "Developer ID Application" in the keychain)
 #   MEUM_NOTARY_PROFILE     notarytool keychain profile (default: meum; see `xcrun notarytool store-credentials`)
-#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarize with these instead of the profile (Actions)
-#   MEUM_RELEASE_GATE       with --publish: a local command that must succeed before publishing (it gets the
-#                           commit as its argument); --publish refuses without one unless --no-gate
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarize with these instead of the profile (the release workflow)
+#   MEUM_RELEASE_GATE       with --publish or --tag: a local command that must succeed before anything is pushed (it
+#                           gets the commit as its argument); both refuse without one unless --no-gate
 #   MEUM_SKIP_NOTARIZE=1    sign only (for a quick local check of the hardened-runtime build)
 #
 # Local everyday builds stay on scripts/build-app.sh with the self-signed identity: a Developer ID build is a
@@ -58,6 +60,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$PUBLISH" = 1 ] && [ "$TAG" = 1 ] && { echo "release: --tag or --publish, not both" >&2; exit 2; }
+# --tag only makes sense while a pushed tag starts the release workflow (its `push: tags` trigger is commented out
+# while releases are built on this Mac)
+if [ "$TAG" = 1 ] && ! grep -Eq '^[[:space:]]*push:' "$(dirname "$0")/../.github/workflows/release.yml"; then
+  echo "release: --tag refused: .github/workflows/release.yml has no tag trigger, so a pushed tag builds nothing; use --publish" >&2
+  exit 1
+fi
 if [ "$PUBLISH" = 1 ] || [ "$TAG" = 1 ]; then
   # refuse early, before minutes of notarizing: a release must come from a clean, pushed main
   [ -z "$(git -C "$(dirname "$0")/.." status --porcelain)" ] || { echo "release: the working tree is not clean" >&2; exit 1; }
@@ -81,15 +89,15 @@ if [ "$PUBLISH" = 1 ] || [ "$TAG" = 1 ]; then
     exit 1
   fi
   # a local command that must succeed before publishing (a review the release needs, say); run from the checkout
-  # it gets the commit being released as its argument; without one set, --publish refuses unless --no-gate
+  # it gets the commit being released as its argument; without one set, --publish and --tag refuse unless --no-gate
   if [ -n "${MEUM_RELEASE_GATE:-}" ]; then
     echo "release: gate: $MEUM_RELEASE_GATE"
     (cd "$R" && $MEUM_RELEASE_GATE "$(git -C "$R" rev-parse HEAD)") ||
-      { echo "release: the release gate (MEUM_RELEASE_GATE) refused; not publishing" >&2; exit 1; }
+      { echo "release: the release gate (MEUM_RELEASE_GATE) refused; nothing pushed" >&2; exit 1; }
   elif [ "$NO_GATE" = 1 ]; then
     echo "release: gate: none (--no-gate)"
   else
-    echo "release: no release gate set (MEUM_RELEASE_GATE); set it, or pass --no-gate to publish without one" >&2
+    echo "release: no release gate set (MEUM_RELEASE_GATE); set it, or pass --no-gate to release without one" >&2
     exit 1
   fi
 fi
@@ -130,7 +138,7 @@ See the release notes: https://github.com/mcurses/meum/releases/tag/v$VERSION")
 if [ "$TAG" = 1 ]; then
   public_commit
   git -C "$ROOT" push "$REMOTE" "$PUBLIC:refs/tags/v$VERSION"
-  log "tagged v$VERSION; GitHub Actions builds and publishes it (gh run list -R mcurses/meum --workflow release.yml)"
+  log "tagged v$VERSION; the release workflow builds and publishes it (gh run list -R mcurses/meum --workflow release.yml)"
   exit 0
 fi
 

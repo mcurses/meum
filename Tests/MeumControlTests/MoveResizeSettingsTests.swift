@@ -66,7 +66,7 @@ final class SettingsJSONTests: XCTestCase {
     func testDefaultsRoundTripAndAllKeys() {
         let s = Settings()
         let o = SettingsJSON.object(s)
-        XCTAssertEqual(o.objectValue?.count, SettingsJSON.keys.count)
+        XCTAssertEqual(o.objectValue?.count, SettingsJSON.keys.count + SettingsJSON.retired.count)
         XCTAssertEqual(o["cardGap"], 12)
         XCTAssertEqual(o["glassTint"], .double(0.35))
         XCTAssertEqual(o["background"], "glass")

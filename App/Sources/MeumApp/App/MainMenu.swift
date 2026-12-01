@@ -60,6 +60,7 @@ final class MainMenu: NSObject {
         item(term, "New Tab", "newTab", #selector(newTab))
         item(term, "Split Right", "splitRight", #selector(splitRight))
         item(term, "Split Down", "splitDown", #selector(splitDown))
+        item(term, "Zoom Card", "zoomCard", #selector(zoomCard))
         item(term, "Close Tab", "closeTab", #selector(closeTab))
         let widgetItem = NSMenuItem(title: "Add Widget", action: nil, keyEquivalent: "")
         let widgetMenu = NSMenu(title: "Add Widget")
@@ -213,6 +214,7 @@ final class MainMenu: NSObject {
     @objc func newTab() { controller.newTab() }
     @objc func splitRight() { controller.split(.right) }
     @objc func splitDown() { controller.split(.down) }
+    @objc func zoomCard() { controller.toggleZoom() }
     @objc func addWidget(_ s: NSMenuItem) {
         guard let id = s.representedObject as? String else { return }
         controller.addWidgetTab(id)

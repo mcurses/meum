@@ -8,10 +8,5 @@ vendor/
 .swiftpm/
 .claude/worktrees/
 
-# local-only: Claude Code session files and recorded spike runs (real hook events)
+# local-only: Claude Code session files
 .claude/
-spikes/*/run/
-spikes/*/shots/
-spikes/*/logs/
-spikes/*/out/
-spikes/**/*.png

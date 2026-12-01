@@ -120,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.openURL = { [weak debug] in debug?.openedURLs.append($0.absoluteString) }
             controller.confirmLinkScheme = { [weak debug] scheme, _, _ in
                 debug?.linkSchemeQuestions.append(scheme)
-                return debug?.linkSchemeAnswer ?? false
+                return false
             }
             debug?.settingsWindow = settingsWindow
             debug?.help = help
@@ -222,7 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// meum:// links from other apps. `meum://focus?claude=<session id>`: the tab running that Claude Code session,
     /// its workspace shown and meum in front (as `meum tab focus --claude-id`). `meum://open?path=<absolute path>`:
     /// the file in its default app, only when it lies under a folder of Settings ▸ Folders that links may open and has an
-    /// allowed suffix (`LinkOpen`); meum stays where it is. Anything else is logged and ignored.
+    /// allowed suffix (`LinkOpen`); meum stays where it is. `meum://settings?pane=<pane>`: Settings at a known pane
+    /// (`SettingsLink`: widgets, shortcuts, hooks), nothing else. Anything else is logged and ignored.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { openLink(url) }
     }
@@ -231,17 +232,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let controller else { return }
         if url.scheme == "meum", url.host == "open" {
             let s = settings.value
-            switch LinkOpen.check(url: url, folders: s.boardOpenFolders, suffixes: s.boardOpenSuffixes) {
+            switch LinkOpen.check(url: url, folders: s.linkOpenFolders, suffixes: s.linkOpenSuffixes) {
             case .success(let file): InstalledAppOpen.open(file)
             case .failure(let why): Log.error("link \(url.absoluteString): refused, \(why)")
             }
+            return
+        }
+        if url.scheme == "meum", url.host == "settings" {
+            // a known pane only; it opens Settings there and nothing else (a widget's "Update in Settings", say)
+            guard let pane = SettingsLink.pane(of: url) else {
+                Log.error("link \(url.absoluteString): refused, not a Settings pane (\(SettingsLink.panes.sorted().joined(separator: ", ")))")
+                return
+            }
+            guard !controller.background else { return }
+            if pane.isEmpty { settingsWindow.show() } else { settingsWindow.show(section: pane) }
             return
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard url.scheme == "meum", url.host == "focus", let ref = query.first(where: { $0.name == "claude" })?.value,
               !ref.isEmpty else {
             // no focus change: a link from anywhere must not pull the user's keystrokes into meum
-            Log.error("link \(url.absoluteString): not one meum knows (meum://focus?claude=<session id> or meum://open?path=<absolute path>)")
+            Log.error("link \(url.absoluteString): not one meum knows (meum://focus?claude=<session id>, meum://open?path=<absolute path> or meum://settings?pane=<pane>)")
             return
         }
         // the same lookup as tab.select {claude}: a whole id or a unique prefix

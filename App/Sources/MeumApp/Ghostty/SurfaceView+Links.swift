@@ -37,7 +37,7 @@ extension SurfaceView {
         /// One rect per row a link covers.
         func rects(_ p: TerminalLinks.Placed) -> [NSRect] {
             (p.row...p.endRow).map { r in
-                let from = r == p.row ? p.column : 0
+                let from = p.start(onRow: r)
                 let to = r == p.endRow ? p.endColumn : columns - 1
                 return rect(row: r, column: from, cells: to - from + 1)
             }
@@ -80,7 +80,9 @@ extension SurfaceView {
     func link(at p: NSPoint) -> (TerminalLinks.Placed, TerminalLinks.Target)? {
         guard let g = grid, let cell = g.cell(at: p), let host = linkHost else { return nil }
         let rows = viewportRows(g)
-        guard let placed = TerminalLinks.link(at: cell.row, column: cell.column, rows: rows, columns: g.columns),
+        let resolves: (String) -> Bool = { [tabID] in host.linkTarget($0, tab: tabID) != nil }
+        guard let placed = TerminalLinks.link(at: cell.row, column: cell.column, rows: rows, columns: g.columns,
+                                              accepts: resolves),
               let t = host.linkTarget(placed.text, tab: tabID) else { return nil }
         return (placed, t)
     }
@@ -97,23 +99,26 @@ extension SurfaceView {
 
     // MARK: - ⌘-click (ghostty) and ⇧⌘-click (here)
 
-    /// The target of ghostty's link text. ghostty's path pattern can run on into the next word ("./scripts/ and"):
-    /// when its text does not resolve, the link meum finds under the mouse counts.
-    func ghosttyLinkTarget(_ raw: String) -> (text: String, target: TerminalLinks.Target)? {
+    /// The target of ghostty's link text. ghostty's path pattern can run on into the next word ("./scripts/ and"), and
+    /// it sees only one row of a path a program broke with its own line break (Claude Code does): when its text does
+    /// not resolve, the link meum finds under the mouse counts if one holds the other. `placed` is set then.
+    func ghosttyLinkTarget(_ raw: String) -> (text: String, target: TerminalLinks.Target, placed: TerminalLinks.Placed?)? {
         guard let host = linkHost else { return nil }
         // the whole text, then without its last words
         var words = raw.split(separator: " ", omittingEmptySubsequences: false)
         while !words.isEmpty {
             let text = words.joined(separator: " ")
-            if let t = host.linkTarget(text, tab: tabID) { return (text, t) }
+            if let t = host.linkTarget(text, tab: tabID) { return (text, t, nil) }
             words.removeLast()
         }
-        guard let p = lastReportedMousePoint, p.x >= 0, let (placed, t) = link(at: p), raw.contains(placed.text) else { return nil }
-        return (placed.text, t)
+        guard let p = lastReportedMousePoint, p.x >= 0, let (placed, t) = link(at: p) else { return nil }
+        let piece = raw.trimmingCharacters(in: .whitespaces)
+        guard raw.contains(placed.text) || (!piece.isEmpty && placed.text.contains(piece)) else { return nil }
+        return (placed.text, t, placed)
     }
 
     func openLinkFromGhostty(_ raw: String) {
-        guard let host = linkHost, let (_, t) = ghosttyLinkTarget(raw) else {
+        guard let host = linkHost, let (_, t, _) = ghosttyLinkTarget(raw) else {
             Log.info("link not opened (no such file or an unsupported scheme): \(raw.prefix(200))")
             NSSound.beep()
             return
@@ -128,10 +133,12 @@ extension SurfaceView {
     func meumFindsLinks(_ mods: (cmd: Bool, alternate: Bool)) -> Bool { mods.alternate || mouseCaptured }
 
     /// A ⌘ or ⇧⌘ mouse-down on a link that meum handles (see `meumFindsLinks`): opens it and swallows the
-    /// click. False: not such a click (it goes to the terminal; a plain ⌘-click to ghostty).
+    /// click, and a plain ⌘ one on a link over several rows. False: not such a click (it goes to the terminal; a plain
+    /// ⌘-click to ghostty).
     func handleLinkClick(_ event: NSEvent) -> Bool {
-        guard let mods = Self.linkMods(event.modifierFlags), meumFindsLinks(mods),
-              let (_, t) = link(at: convert(event.locationInWindow, from: nil)) else { return false }
+        guard let mods = Self.linkMods(event.modifierFlags),
+              let (p, t) = link(at: convert(event.locationInWindow, from: nil)),
+              meumFindsLinks(mods) || p.endRow > p.row else { return false }
         hideLinkHover()
         linkHost?.perform(t, tab: tabID, alternate: mods.alternate)
         return true
@@ -162,11 +169,15 @@ extension SurfaceView {
         var target: TerminalLinks.Target?
         var raw = hoverRaw
         var underline: [NSRect] = []
-        if meumFindsLinks(mods) {
-            if let g = grid, let (p, t) = link(at: point) { target = t; raw = p.text; underline = g.rects(p) } else { raw = nil }
+        // a link over several rows is meum's with ⌘ too: ghostty sees one row of it, or nothing on the row without a slash
+        let own = link(at: point)
+        if meumFindsLinks(mods) || own.map({ $0.0.endRow > $0.0.row }) == true {
+            if let g = grid, let (p, t) = own { target = t; raw = p.text; underline = g.rects(p) } else { raw = nil }
         } else if let r = hoverRaw, let found = ghosttyLinkTarget(r) {
             target = found.target
             raw = found.text
+            // ghostty underlines only its own part; meum's link is longer (it runs on into the next row)
+            if let p = found.placed, let g = grid, p.endRow > p.row { underline = g.rects(p) }
         }
         showLinkUnderline(underline)
         guard let raw else { hideLinkHover(); return }
@@ -223,7 +234,8 @@ extension SurfaceView {
     @discardableResult
     func showLinkHints() -> Bool {
         guard let host = linkHost, let g = grid, let parent = superview else { return false }
-        let found = TerminalLinks.find(rows: viewportRows(g), columns: g.columns).compactMap { p in
+        let resolves: (String) -> Bool = { [tabID] in host.linkTarget($0, tab: tabID) != nil }
+        let found = TerminalLinks.find(rows: viewportRows(g), columns: g.columns, accepts: resolves).compactMap { p in
             host.linkTarget(p.text, tab: tabID).map { (p, $0) }
         }
         guard !found.isEmpty else { return false }

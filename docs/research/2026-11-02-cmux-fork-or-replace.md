@@ -58,7 +58,7 @@ terminal manager is now one part of it.
 | Lower load for background workspaces / hibernation | lower redraw rate for hidden surfaces, plus suspending agents | free with a session daemon (see 5) |
 | Auto-resume after restart | stored session id per pane → `claude --resume <id>` in the same directory | easy to do, fiddly to get right |
 | Hosting Tamago | CmuxExtensionKit sidebar + the cmux CLI (`rpc extension.sidebar.snapshot`, `sidebar-state`, `events`) | a small adapter |
-| *Wanted:* nicer visuals, wallpaper | your `~/code/wallpaper-glass` prototype (screen-anchored, blurred wallpaper behind an opaque window) | already prototyped |
+| *Wanted:* nicer visuals, wallpaper | an earlier wallpaper-glass prototype (screen-anchored, blurred wallpaper behind an opaque window) | already prototyped |
 
 Everything you use sits on four ideas: a window with a sidebar, a split tree, a session daemon, and a hook
 pipe. Everything you don't use is the other 90% of cmux.
