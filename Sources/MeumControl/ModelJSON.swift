@@ -72,7 +72,7 @@ public enum ModelJSON {
     public static func tab(_ t: Tab) -> JSON {
         ["id": .string(t.id.uuidString), "title": str(t.title), "cwd": str(t.cwd), "command": str(t.command),
          "agent": snapshot(t.agent), "widget": str(t.widget),
-         "widgetConfig": t.widgetConfig.flatMap { try? JSON.parse($0) } ?? .null]
+         "widgetConfig": t.widgetConfig.flatMap { try? JSON.parse($0) } ?? .null, "machine": tabMachine(t)]
     }
 
     public static func node(_ n: LayoutNode?) -> JSON {
@@ -112,6 +112,7 @@ public enum ModelJSON {
             "status": extras?.statusJSON ?? .object([:]), "tabCount": .int(ws.allTabs.count),
         ]
         if let agents { o["agents"] = agents.json }
+        o.merge(places(ws)) { a, _ in a }
         return o
     }
 
@@ -192,6 +193,7 @@ public enum ModelJSON {
             if oldIndex[ws.id] != i { fields.append("index") }
             if layoutShape(o.root) != layoutShape(ws.root) { fields.append("layout") }
             if o.focusedCardID != ws.focusedCardID { fields.append("focus") }
+            if placesChanged(o, ws) { fields.append("places") }
             if !fields.isEmpty {
                 changes.append(("workspace.changed", ["id": .string(ws.id.uuidString), "index": .int(i),
                                                       "fields": .array(fields.map { .string($0) }),

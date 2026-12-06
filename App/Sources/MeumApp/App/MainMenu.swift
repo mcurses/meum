@@ -46,6 +46,7 @@ final class MainMenu: NSObject {
         item(ws, "Previous Workspace", "previousWorkspace", #selector(prevWorkspace))
         item(ws, "Next Workspace", "nextWorkspace", #selector(nextWorkspace))
         item(ws, "Go to Next Waiting Session", "nextWaiting", #selector(nextWaiting))
+        item(ws, "Replies…", "replies", #selector(showReplies))
         ws.addItem(.separator())
         for i in 1...9 {
             let mi = item(ws, "Workspace \(i)", "workspace\(i)", #selector(selectWorkspace(_:)))
@@ -54,6 +55,10 @@ final class MainMenu: NSObject {
         ws.addItem(.separator())
         item(ws, "Rename Workspace…", "renameWorkspace", #selector(renameWorkspace))
         item(ws, "Close Workspace", "closeWorkspace", #selector(closeWorkspace))
+        ws.addItem(.separator())
+        ws.addItem(withTitle: "Where It Lives…", action: #selector(workspacePlaces), keyEquivalent: "").target = self
+        ws.addItem(withTitle: "Export Workspace…", action: #selector(exportWorkspace), keyEquivalent: "").target = self
+        ws.addItem(withTitle: "Import Workspaces…", action: #selector(importWorkspaces), keyEquivalent: "").target = self
         add(ws, to: main)
 
         let term = NSMenu(title: "Terminal")
@@ -61,6 +66,8 @@ final class MainMenu: NSObject {
         item(term, "Split Right", "splitRight", #selector(splitRight))
         item(term, "Split Down", "splitDown", #selector(splitDown))
         item(term, "Zoom Card", "zoomCard", #selector(zoomCard))
+        item(term, "Show Session Summary", "sessionSummary", #selector(toggleSessionSummary))
+        item(term, "Put Tab to Sleep", "sleepTab", #selector(toggleTabSleep))
         item(term, "Close Tab", "closeTab", #selector(closeTab))
         let widgetItem = NSMenuItem(title: "Add Widget", action: nil, keyEquivalent: "")
         let widgetMenu = NSMenu(title: "Add Widget")
@@ -94,6 +101,7 @@ final class MainMenu: NSObject {
         let help = NSMenu(title: "Help")
         for (title, topic) in [("Getting Started", HelpWindowController.Topic.start),
                                ("What the Dots and Labels Mean", .dots),
+                               ("Groups Kept Elsewhere", .groups),
                                ("Command Line Tool, Claude Code and Control Socket", .cli)] {
             let mi = help.addItem(withTitle: title, action: #selector(openHelp(_:)), keyEquivalent: "")
             mi.target = self
@@ -207,14 +215,20 @@ final class MainMenu: NSObject {
     @objc func prevWorkspace() { controller.selectAdjacentWorkspace(-1) }
     @objc func nextWorkspace() { controller.selectAdjacentWorkspace(1) }
     @objc func goToWorkspace() { controller.switcher.toggle() }
+    @objc func showReplies() { controller.replies.toggle() }
     @objc func nextWaiting() { if !controller.selectNextWaitingSession() { NSSound.beep() } }
     @objc func selectWorkspace(_ s: NSMenuItem) { controller.selectWorkspace(at: s.tag) }
     @objc func renameWorkspace() { controller.renameSelectedWorkspace() }
     @objc func closeWorkspace() { controller.closeSelectedWorkspace() }
+    @objc func workspacePlaces() { if let id = controller.store.state.selectedWorkspaceID { controller.sidebarPlaces(id) } }
+    @objc func exportWorkspace() { if let id = controller.store.state.selectedWorkspaceID { controller.sidebarExport(id) } }
+    @objc func importWorkspaces() { controller.sidebarImport() }
     @objc func newTab() { controller.newTab() }
     @objc func splitRight() { controller.split(.right) }
     @objc func splitDown() { controller.split(.down) }
     @objc func zoomCard() { controller.toggleZoom() }
+    @objc func toggleSessionSummary() { controller.toggleSummary() }
+    @objc func toggleTabSleep() { controller.toggleSleep() }
     @objc func addWidget(_ s: NSMenuItem) {
         guard let id = s.representedObject as? String else { return }
         controller.addWidgetTab(id)
@@ -232,6 +246,17 @@ final class MainMenu: NSObject {
     }
     @objc func resizeCard(_ s: NSMenuItem) {
         if let d = (s.representedObject as? String).flatMap(Direction.init(rawValue:)) { controller.resize(d) }
+    }
+}
+
+extension MainMenu: NSMenuItemValidation {
+    /// "Put Tab to Sleep" reads "Wake Tab" on an asleep tab and is off for a tab that can't sleep.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(toggleTabSleep) else { return true }
+        guard let t = controller.selectedWorkspace?.focusedCard?.selectedTab else { return false }
+        if t.asleep != nil { item.title = "Wake Tab"; return true }
+        item.title = "Put Tab to Sleep"
+        return controller.sleepProblem(t) == nil
     }
 }
 

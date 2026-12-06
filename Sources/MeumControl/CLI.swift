@@ -49,9 +49,6 @@ public enum CLI {
       workspace select|close <ws>
       workspace rename <ws> <name>
       workspace color <ws> <HEX|none>
-      workspace meta [list] [--workspace WS]  key/value data other tools keep on the workspace (not shown)
-      workspace meta set <key> <value> [--workspace WS]   set one ("board.project acme/shop")
-      workspace meta unset <key> [--workspace WS]
       workspace labels [<label>...|none] [--workspace WS]
                                               chips on the workspace's sidebar row (at most 4);
                                               without labels prints them, "none" removes them
@@ -471,28 +468,6 @@ public enum CLI {
             guard let ws = try workspaceRef(ctx, p) else { throw CLIError.usage("--workspace is required outside a meum tab") }
             let icon = p.positionals[0]
             printOK(ctx, try ctx.rpc(MeumMethod.workspaceSetIcon, ["id": .string(ws), "icon": icon == "none" ? .null : .string(icon)]))
-        case "meta":
-            let sub2 = rest.first.flatMap { ["list", "set", "unset"].contains($0) ? $0 : nil } ?? "list"
-            let p = try parse(&ctx, rest.first == sub2 ? Array(rest.dropFirst()) : rest, values: ["workspace"])
-            guard let ws = try workspaceRef(ctx, p) else { throw CLIError.usage("--workspace is required outside a meum tab") }
-            switch sub2 {
-            case "set":
-                try p.expectPositionals(["key", "value"], command: "meum workspace meta set")
-                _ = try ctx.rpc(MeumMethod.workspaceSetMeta, ["id": .string(ws), "key": .string(p.positionals[0]), "value": .string(p.positionals[1])])
-            case "unset":
-                try p.expectPositionals(["key"], command: "meum workspace meta unset")
-                _ = try ctx.rpc(MeumMethod.workspaceSetMeta, ["id": .string(ws), "key": .string(p.positionals[0]), "value": .null])
-            default:
-                try p.expectPositionals([], command: "meum workspace meta")
-            }
-            let all = try ctx.rpc(MeumMethod.workspaceList)
-            let w = all.arrayValue?.first { $0["id"]?.stringValue?.lowercased() == ws.lowercased() }
-            let meta = w?["metadata"] ?? .object([:])
-            ctx.show(["metadata": meta, "remotes": w?["remotes"] ?? .array([])]) { r in
-                let m = (r["metadata"]?.objectValue ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)\t\($0.value.stringValue ?? "")" }
-                let rem = (r["remotes"]?.arrayValue ?? []).compactMap(\.stringValue).map { "remote\t\($0)" }
-                return (m + rem).isEmpty ? "(no metadata)" : (m + rem).joined(separator: "\n")
-            }
         case "pin":
             let p = try parse(&ctx, rest, bools: ["off"])
             try p.expectPositionals(["ws"], command: "meum workspace pin [--off]")

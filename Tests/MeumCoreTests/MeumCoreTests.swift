@@ -334,4 +334,12 @@ final class PersistenceTests: XCTestCase {
         XCTAssertNil(old.widget)
         XCTAssertFalse(old.isWidget)
     }
+
+    func testAsleepTabRoundTripsAndAnAwakeTabSavesNoKey() throws {
+        var t = Tab(cwd: "/tmp")
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(t), as: UTF8.self).contains("asleep"))
+        t.asleep = TabSleep(since: "2026-01-02T03:04:05.000Z", unread: true)
+        let back = try JSONDecoder().decode(Tab.self, from: JSONEncoder().encode(t))
+        XCTAssertEqual(back.asleep, TabSleep(since: "2026-01-02T03:04:05.000Z", unread: true))
+    }
 }

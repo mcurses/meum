@@ -1,7 +1,9 @@
 # Design: sidebar, widgets and extensibility
 
 Status: layer 0 (socket API, CLI) and layer 2 (native widgets, MeumKit) are built. The built-in sidebar reads the
-model in-process through a small protocol (`SidebarHost`), not over the public API. See "As built" at the end.
+model in-process through a small protocol (`SidebarHost`), not over the public API. The sections from "Sidebar and
+Tamago" to "Widget protocol" are the proposal of 2 November, kept for its reasons; what exists is under "As built"
+at the end.
 
 ## Principles
 
@@ -18,34 +20,30 @@ model in-process through a small protocol (`SidebarHost`), not over the public A
 4. **One responsibility per part.** meum owns the workspaces and the sidebar. A widget such as Tamago owns only
    itself.
 
-## Sidebar and Tamago
+## Sidebar and Tamago (proposal, 2 November)
 
-The current Tamago sidebar is both a workspace list and the pet. That was a cmux limitation: cmux lets an
+The Tamago sidebar is both a workspace list and the pet. That was a cmux limitation: cmux lets an
 extension replace the whole sidebar, nothing smaller. In meum the two are split.
 
 **meum's built-in sidebar owns:**
-- the workspace rows: names, colour stripes, session dots, unread, branch, ports, PRs, status and progress;
+- the workspace rows: names, colour stripes, session dots, unread, branch, ports and status;
 - drag to reorder, and the right-click actions (rename, pin, colour, move, mark read, close);
-- the session dots, fed directly from the agent hook events. This replaces Tamago's 10-second `ps` polling and
-  stays correct when a pane moves.
+- the session dots, fed directly from the agent hook events, instead of Tamago counting processes, so they stay
+  correct when a pane moves.
 
 **Tamago becomes a widget and owns only the character:**
 - the pet's view: animation, speech bubble, +1, the feed/pet/poke menu, species and name;
 - its background program: mood, memory, diary, remarks.
 
-**What moves out of Tamago:**
-- the workspace rows, roughly lines 1–325 of `SidebarView.swift` plus `FlowRow`;
-- `daemon/details.mjs`;
-- the `ps` session counting;
-- the workspace actions over HTTP.
-
-What remains is `PetFooter` + `Pet.swift`, plus the daemon without the workspace parts.
+**What moves out of Tamago:** the workspace rows, the workspace details its background program collects, the
+session counting and the workspace actions. What remains is the pet's view and its background program without the
+workspace parts.
 
 **Placement:** widgets live in **slots**. The first slot is a floating card attached under the sidebar: same
 width, same look, moving with it. The sidebar card and the widget card are separate cards. Tamago's current
 functionality stays the same; only who is responsible for what changes.
 
-## What any extension gets
+## What any extension gets (proposal, 2 November)
 
 Everything goes through one versioned API. The same API is reachable in three ways (see "Layers").
 
@@ -62,7 +60,7 @@ sequence number, so a consumer can resume where it left off.
 - split, move and close panes and tabs;
 - start a command in a new tab;
 - paste text into a tab;
-- set status entries, progress and a log line on a workspace;
+- set status entries on a workspace;
 - mark read or unread;
 - post a notification.
 
@@ -102,7 +100,7 @@ per release).
 - Which slots exist besides "under the sidebar": in the sidebar's header, a status line, a right-side panel? Still
   open; widgets also open as tabs in a card.
 
-## Widget protocol: what Tamago needs (from the Tamago session, 2026-11-02)
+## Widget protocol: what Tamago needs (proposal, from the Tamago session, 2 November)
 
 The Tamago session agrees with the split. Requirements for `MeumKit`'s widget protocol:
 
@@ -271,13 +269,10 @@ Dropped from Tamago when it runs in meum:
   directories belong to. It reads the repository's config file (no git process, worktrees included), strips
   credentials, and refreshes this every few seconds together with the branch. The result is `remotes` in the
   workspace JSON, plus `MeumWorkspaceInfo.remote` (the workspace's own repository first) and `.remotes`.
-- **Metadata:** `Workspace.metadata` holds key/value labels saved with the workspace, with namespaced keys by
-  convention ("board.project").
-  - `meum workspace meta [list] | set <key> <value> | unset <key> [--workspace WS]`;
-  - `workspace.setMeta {id, key, value|null}` or `{id, metadata: {...}}`;
-  - in the workspace JSON and in `MeumWorkspaceInfo.metadata`;
-  - a change is a `workspace.changed` field "metadata", and widgets get `workspaceDidChange`.
-- `Examples/WorkspaceWidget` shows both.
+- **Metadata:** `Workspace.metadata` held key/value labels other tools set. No tool called its setter, so
+  `workspace.setMeta` and `meum workspace meta` went after 0.5.7; what was set stays readable in the workspace JSON
+  and `MeumWorkspaceInfo.metadata`. The field itself goes with the next MeumKit break that has a cause of its own.
+- `Examples/WorkspaceWidget` shows the remotes.
 
 ## As built: widget helpers and data folders (2026-11-02)
 

@@ -38,7 +38,7 @@ shared animation driver, so the comparison is about window structure only.
 - **Animation:** a display-link tween (0.22 s ease-out; `--duration` to slow it down). It sets every
   card frame per tick, in one transaction for A and via `setFrame` per window for B.
 - **Materials:**
-  - `glass`: the wallpaper-glass look, a minimal port of an earlier wallpaper-glass prototype. The wallpaper is
+  - `glass`: the glass look, a minimal port of an earlier prototype. The wallpaper is
     anchored to screen coordinates, blurred 4, tint 0.35, and opaque, so nothing behind shows through.
   - `vibrancy`: `NSVisualEffectView`, `.hudWindow`, blending behind the window.
   - `liquid`: macOS 26 `NSGlassEffectView`.
@@ -118,7 +118,7 @@ click results above come from real synthesised clicks, not from reasoning.
     fine. Core Animation composites it. The transparent window means no direct-to-display scanout,
     but that is already the case for any non-opaque window.
   - **Background:** set Ghostty's background opacity below 1 so the card glass shows through. The
-    wallpaper-glass layer sits under the surface, as in the wallpaper-glass README.
+    glass layer sits under the surface, as in the earlier prototype.
   - **Do not resize the PTY on every animation frame.** Each size change reflows the grid and sends
     SIGWINCH, so TUIs like Claude Code would redraw dozens of times per relayout. Animate the frame,
     let the surface stretch or keep its old size until the end, then send one resize. This applies to
@@ -154,7 +154,7 @@ the Accessibility API (`AXUIElementSetAttributeValue` for position and size).
 - **No control over the window's look.** The rounded floating card is whatever the app draws; Ghostty
   can drop its title bar, but corner radius and shadow are the system's.
 - **The wallpaper glass would swim.** It is anchored to the screen, and an external mover produces
-  exactly the lagging move notifications the wallpaper-glass README measured (about 10 Hz).
+  exactly the lagging move notifications the earlier prototype measured (about 10 Hz).
 - **Spaces need tricks.** AeroSpace emulates workspaces by parking windows off-screen. yabai relies on
   private APIs. macOS updates break these tools regularly.
 - **The sidebar would be another app**, with no shared focus model, dots or keyboard layer.
@@ -179,7 +179,7 @@ look Max wants. Owning the windows (A) avoids every one of these problems.
    a card (`shots/B-interleave-none.png`). For terminals, prefer the opaque wallpaper glass, or
    vibrancy and Liquid Glass, which blur.
 7. **Dynamic (HEIC) and video wallpapers aren't covered by `desktopImageURL`.** This is carried over
-   from the wallpaper-glass findings.
+   from the earlier prototype's findings.
 8. **A CLI process doesn't see `NSWorkspace.frontmostApplication` change without a run loop.** This
    only affects the probe, which spins its run loop.
 9. **Cmd-` does nothing for borderless windows without a Window menu.** In A, you get to define your

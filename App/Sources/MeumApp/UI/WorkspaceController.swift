@@ -15,6 +15,8 @@ final class WorkspaceController: NSObject, SidebarHost {
     var silentAgentTabs: Set<UUID> = [] { didSet { if silentAgentTabs != oldValue { refreshChrome() } } }
     let paths: StatePaths
     let window: ContainerWindow
+    /// "Where it lives…", Export… and Import… (set by the app delegate, which holds the settings).
+    var places: PlacesController?
     let root = RootView()
     let sidebarCard = SidebarCardView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
     /// The widget cards under the sidebar, top to bottom (`WidgetManager` owns them).
@@ -119,6 +121,10 @@ final class WorkspaceController: NSObject, SidebarHost {
         let screen = NSScreen.main ?? NSScreen.screens[0]
         window = ContainerWindow(frame: frame ?? screen.visibleFrame)
         super.init()
+        sessions.remoteScript = { [weak self] tab in
+            MainActor.assumeIsolated { self?.remoteScript(for: tab) }
+                ?? RemoteCommand.tabRefusalScript("meum is closing.")
+        }
         Wallpaper.shared.load(for: screen)
         // the sidebar and widget cards exist before the wallpaper is loaded
         sidebarCard.glass.reloadWallpaper()
@@ -162,6 +168,7 @@ final class WorkspaceController: NSObject, SidebarHost {
             case .cosmetic: self?.refreshChrome()
             }
             self?.switcher.modelChanged()
+            self?.groupLink.modelChanged()
         }
         agents.onChange = { [weak self] in self?.refreshChrome() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -191,6 +198,9 @@ final class WorkspaceController: NSObject, SidebarHost {
     var background = false
     /// Workspace ▸ Go to Workspace… (⌘P).
     private(set) lazy var switcher = SwitcherController(controller: self)
+    private(set) lazy var replies = RepliesController(controller: self)
+    /// Sidebar groups kept through the group commands (Settings ▸ Groups).
+    private(set) lazy var groupLink = GroupLinkRunner(store: store) { [weak self] in self?.settings.groupCommands }
 
     /// The shortcut of an action as the menu shows it ("⌘3"), nil when it has none.
     func shortcutDisplay(_ id: String) -> String? { Shortcuts.combo(id, in: settings)?.display }
@@ -203,6 +213,8 @@ final class WorkspaceController: NSObject, SidebarHost {
         }
         if background { window.orderBack(nil) } else { window.makeKeyAndOrderFront(nil) }
         reconcile(animate: false)
+        groupLink.onProblemsChanged = { [weak self] in self?.refreshChrome() }
+        groupLink.start()
         // the shown workspace's tabs have started theirs; the rest follow once launch has settled
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             MainActor.assumeIsolated { self?.resumeHiddenAgents() }
@@ -214,6 +226,7 @@ final class WorkspaceController: NSObject, SidebarHost {
     /// Applies settings live: geometry (gap, sidebar, widget), card look (radius, background), click-through.
     func applySettings(_ new: Settings, old: Settings?) {
         settings = new
+        if let old, old.groupCommands != new.groupCommands { groupLink.commandsChanged() }
         if old?.showStartHint != new.showStartHint, old != nil { reconcile(animate: true) }
         root.catchClicks = new.gapsCatchClicks
         var a = CardAppearance.current
@@ -297,6 +310,7 @@ final class WorkspaceController: NSObject, SidebarHost {
 
     /// Brings views and surfaces in line with the model.
     func reconcile(animate: Bool) {
+        watchRemoteTabs()
         dragStrip.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(gap, 8))
         var animate = animate
         let ws = selectedWorkspace
@@ -326,7 +340,7 @@ final class WorkspaceController: NSObject, SidebarHost {
                 let keep = Set(ws.card(id)?.tabs.map(\.id) ?? [])
                 for tab in Array(v.surfaces.keys) where !keep.contains(tab) {
                     guard let s = v.remove(tab: tab) else { continue }
-                    if wantedTabs.contains(tab) { pool[tab] = s } else { s.destroySurface() }
+                    if wantedTabs.contains(tab), ws.allTabs.first(where: { $0.id == tab })?.asleep == nil { pool[tab] = s } else { s.destroySurface() }
                 }
             }
             // widget tabs: detach views from cards that no longer hold the tab; drop instances of closed tabs
@@ -353,13 +367,13 @@ final class WorkspaceController: NSObject, SidebarHost {
                     if let t = targets[.card(card.id)] { place(v, t) }
                     newCards.insert(card.id)
                 }
-                let tabIDs = Set(card.tabs.map(\.id))
+                let tabIDs = Set(card.tabs.filter { $0.asleep == nil }.map(\.id))
                 for tab in Array(v.surfaces.keys) where !tabIDs.contains(tab) { v.remove(tab: tab)?.destroySurface() }
                 for tab in card.tabs where tab.isWidget && v.widgetView(for: tab.id) == nil {
                     guard let w = widgets else { continue }
                     v.addWidget(w.tileView(tab: tab.id, widget: tab.widget!), for: tab.id)
                 }
-                for tab in card.tabs where !tab.isWidget && v.surface(for: tab.id) == nil {
+                for tab in card.tabs where !tab.isWidget && tab.asleep == nil && v.surface(for: tab.id) == nil {
                     if let moved = pool.removeValue(forKey: tab.id) {
                         v.add(moved, for: tab.id)
                         continue
@@ -367,6 +381,7 @@ final class WorkspaceController: NSObject, SidebarHost {
                     if liveSessions == nil { liveSessions = sessions.list() }
                     v.add(makeSurface(tab: tab, workspace: ws, live: liveSessions!), for: tab.id)
                 }
+                syncSummaries(v, card: card)
                 v.select(card.selectedTabID)
             }
             for s in pool.values { s.destroySurface() }
@@ -500,7 +515,7 @@ final class WorkspaceController: NSObject, SidebarHost {
     func resumeHiddenAgents(interval: TimeInterval = 1.2) {
         let live = sessions.list()
         var queue = store.state.workspaces.flatMap { ws in
-            ws.allTabs.filter { $0.agent != nil && !$0.isWidget && !live.contains(sessions.name(for: $0.id)) }.map(\.id)
+            ws.allTabs.filter { $0.agent != nil && !$0.isWidget && $0.asleep == nil && !live.contains(sessions.name(for: $0.id)) }.map(\.id)
         }
         guard !queue.isEmpty else { return }
         Log.info("resume: \(queue.count) saved Claude session(s) to start in the background")
@@ -509,7 +524,7 @@ final class WorkspaceController: NSObject, SidebarHost {
             let id = queue.removeFirst()
             // the workspace may have been shown meanwhile (its tabs started themselves) or the tab closed
             if let ws = store.state.workspace(containingTab: id), let tab = ws.allTabs.first(where: { $0.id == id }),
-               ws.id != shownWorkspaceID, parkedCards[ws.id] == nil,
+               ws.id != shownWorkspaceID, parkedCards[ws.id] == nil, tab.asleep == nil,
                !sessions.list().contains(sessions.name(for: id)),
                let args = sessions.backgroundStart(for: tab) {
                 sessions.run(args, env: sessionEnvironment(tab: tab, workspace: ws), cwd: startDirectory(tab: tab, workspace: ws))
@@ -525,6 +540,20 @@ final class WorkspaceController: NSObject, SidebarHost {
         step()
     }
 
+    /// Starts the session of a terminal tab just opened in a workspace not on screen (`tab.new` from a script), so
+    /// its command runs now, not when the workspace is first shown; showing it attaches to the session.
+    func startIfHidden(tab id: UUID) {
+        guard let ws = store.state.workspace(containingTab: id), ws.id != shownWorkspaceID,
+              let tab = ws.allTabs.first(where: { $0.id == id }), !tab.isWidget,
+              !sessions.list().contains(sessions.name(for: id)) else { return }
+        guard sessions.run(sessions.detachedStart(for: tab), env: sessionEnvironment(tab: tab, workspace: ws),
+                           cwd: startDirectory(tab: tab, workspace: ws)) else {
+            Log.error("tab \(id): could not start its session in the background; it starts when its workspace is shown")
+            return
+        }
+        Log.info("tab \(id): started in the background (its workspace is not shown)")
+    }
+
     private func makeSurface(tab: Tab, workspace ws: Workspace, live: Set<String>) -> SurfaceView {
         let cwd = startDirectory(tab: tab, workspace: ws)
         let (command, resumed) = sessions.command(for: tab, live: live)
@@ -534,6 +563,7 @@ final class WorkspaceController: NSObject, SidebarHost {
         }
         let env = sessionEnvironment(tab: tab, workspace: ws)
         let s = SurfaceView(tabID: tab.id, workingDirectory: cwd, command: command, env: env)
+        let remote = tab.remote != nil
         s.onFocus = { [weak self] s in self?.surfaceFocused(s) }
         s.linkHost = self
         s.onExit = { [weak self] s in self?.surfaceExited(s) }
@@ -541,6 +571,8 @@ final class WorkspaceController: NSObject, SidebarHost {
             self?.store.mutate(.cosmetic, save: false) { $0.updateTab(s.tabID) { $0.title = title } }
         }
         s.onPwd = { [weak self] s, pwd in
+            // a path on another machine is not a folder here: a remote tab keeps no cwd
+            guard !remote else { return }
             let path = URL(string: pwd)?.path ?? pwd
             self?.store.mutate(.cosmetic, save: false) { $0.updateTab(s.tabID) { $0.cwd = path } }
         }
@@ -573,13 +605,14 @@ final class WorkspaceController: NSObject, SidebarHost {
                 guard let v = cardViews[card.id] else { continue }
                 v.strip.items = card.tabs.map { t in
                     TabStripView.Item(id: t.id, title: Self.title(for: t), name: t.agent?.name,
-                                      labels: t.agent?.labels ?? [], agent: agents.state(forTab: t.id),
+                                      labels: remoteLabel(t) + (t.agent?.labels ?? []), agent: agents.state(forTab: t.id),
                                       silent: silentAgentTabs.contains(t.id))
                 }
                 // a one-tab card has no strip: its grab handle names the session instead
-                v.grabHandle.labels = card.selectedTab.agent?.labels ?? []
+                v.grabHandle.labels = remoteLabel(card.selectedTab) + (card.selectedTab.agent?.labels ?? [])
                 v.grabHandle.setToolTip(name: card.selectedTab.agent?.name)
                 v.strip.selectedID = card.selectedTabID
+                for t in card.tabs { if let m = summaryModels[t.id] { updateSummary(m, t) } }
                 let focused = card.id == ws.focusedCard?.id
                 v.strip.focused = focused
                 v.glass.focused = focused
@@ -591,6 +624,232 @@ final class WorkspaceController: NSObject, SidebarHost {
     }
 
     static func title(for t: Tab) -> String { WorkspaceSearch.tabTitle(t) }
+
+    // MARK: - Session summary
+
+    /// Models of tabs shown as their session's summary, kept across card moves.
+    private var summaryModels: [UUID: SessionSummaryModel] = [:]
+
+    /// Puts the summary over the terminal of each tab that asks for it, and takes it away from the others.
+    private func syncSummaries(_ v: TerminalCardView, card: Card) {
+        let ids = Set(card.tabs.map(\.id))
+        for tab in Array(v.summaryViews.keys) where !ids.contains(tab) { v.hideSummary(tab: tab) }
+        for t in card.tabs where !t.isWidget {
+            let wants = t.summary == true || t.asleep != nil
+            if wants, v.summaryView(for: t.id) == nil {
+                let m = summaryModels[t.id] ?? SessionSummaryModel(tab: t.id)
+                summaryModels[t.id] = m
+                updateSummary(m, t)
+                let id = t.id
+                v.showSummary(SessionSummaryView.host(model: m) { [weak self] in self?.summaryPrimary(tab: id) }, for: t.id)
+            } else if !wants, v.summaryView(for: t.id) != nil {
+                v.hideSummary(tab: t.id)
+            }
+        }
+        let all = Set(store.state.workspaces.flatMap { $0.allTabs.filter { $0.summary == true || $0.asleep != nil }.map(\.id) })
+        summaryModels = summaryModels.filter { all.contains($0.key) }
+    }
+
+    private func updateSummary(_ m: SessionSummaryModel, _ t: Tab) {
+        m.update(title: Self.title(for: t), agent: agents.state(forTab: t.id),
+                 transcript: agents.transcriptPath(forTab: t.id) ?? t.agent?.transcriptPath, asleep: t.asleep)
+    }
+
+    /// The summary's button and Return: an asleep tab wakes, another goes back to its terminal.
+    private func summaryPrimary(tab id: UUID) {
+        if store.state.workspace(containingTab: id)?.tab(id)?.asleep != nil { wake(tabs: [id]) } else { toggleSummary(tab: id) }
+    }
+
+    // MARK: - Sleeping tabs
+
+    /// Why a tab can't sleep, nil when it can: only a Claude tab meum can resume, on this Mac, not mid-turn and not
+    /// waiting on a question (stopping it would lose the turn or the question).
+    func sleepProblem(_ t: Tab) -> String? {
+        if t.isWidget || t.remote != nil { return "only a Claude tab on this Mac can sleep" }
+        if t.asleep != nil { return "it is asleep already" }
+        guard t.agent != nil else { return "it has no Claude session to resume" }
+        switch agents.state(forTab: t.id)?.phase {
+        case .running?: return "Claude is working in it"
+        case .needsInput?: return "Claude is waiting for you in it"
+        default: return nil
+        }
+    }
+
+    /// Puts tabs to sleep: each keeps its place, unread mark and summary; its session's process is stopped (its zmx
+    /// session ended, which the session reports as ended by a signal, so the tab keeps what it needs to resume).
+    /// Returns how many went to sleep.
+    @discardableResult
+    func sleep(tabs ids: [UUID]) -> Int {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = f.string(from: Date())
+        var slept: [UUID] = []
+        for id in ids {
+            guard let t = store.state.workspace(containingTab: id)?.tab(id) else { continue }
+            if let why = sleepProblem(t) { Log.info("tab \(id): not put to sleep: \(why)"); continue }
+            slept.append(id)
+        }
+        guard !slept.isEmpty else { return 0 }
+        let unread = Dictionary(uniqueKeysWithValues: slept.map { ($0, agents.state(forTab: $0)?.unread == true) })
+        store.mutate(.structure(animate: false)) { s in
+            for id in slept { _ = s.updateTab(id) { $0.asleep = TabSleep(since: now, unread: unread[id] == true ? true : nil) } }
+        }
+        sessions.kill(tabs: slept)
+        Log.info("sleep: \(slept.count) tab(s) put to sleep")
+        return slept.count
+    }
+
+    /// Wakes tabs: the next time each is on screen its session resumes in its terminal, as after a restart.
+    func wake(tabs ids: [UUID]) {
+        let asleep = ids.filter { store.state.workspace(containingTab: $0)?.tab($0)?.asleep != nil }
+        guard !asleep.isEmpty else { return }
+        store.mutate(.structure(animate: false)) { s in
+            for id in asleep { _ = s.updateTab(id) { $0.asleep = nil; $0.summary = nil } }
+        }
+        for id in asleep { startIfHidden(tab: id) }
+        focusTerminal()
+        Log.info("wake: \(asleep.count) tab(s) woken")
+    }
+
+    /// Terminal ▸ Put Tab to Sleep / Wake Tab: the focused tab.
+    func toggleSleep() {
+        guard let t = selectedWorkspace?.focusedCard?.selectedTab else { return }
+        if t.asleep != nil { wake(tabs: [t.id]) } else if let why = sleepProblem(t) { Log.info("sleep: \(why)"); NSSound.beep() } else { sleep(tabs: [t.id]) }
+    }
+
+    /// The sidebar's Put Workspace to Sleep / Wake Workspace.
+    func sleepableTabs(_ ws: UUID) -> [UUID] {
+        (store.state.workspace(ws)?.allTabs ?? []).filter { sleepProblem($0) == nil }.map(\.id)
+    }
+    func asleepTabs(_ ws: UUID) -> [UUID] {
+        (store.state.workspace(ws)?.allTabs ?? []).filter { $0.asleep != nil }.map(\.id)
+    }
+
+    /// Terminal ▸ Show Session Summary (⌥⌘J): the focused tab (or `tab`) switches between terminal and summary.
+    func toggleSummary(tab: UUID? = nil) {
+        guard let ws = selectedWorkspace, let id = tab ?? ws.focusedCard?.selectedTab.id,
+              let t = ws.allTabs.first(where: { $0.id == id }), !t.isWidget, t.asleep == nil else { return }
+        store.mutate(.structure(animate: false)) { s in
+            _ = s.updateTab(id) { $0.summary = t.summary == true ? nil : true }
+        }
+    }
+
+    var summaryDebugState: [String: Any] {
+        guard let ws = selectedWorkspace else { return [:] }
+        var out: [String: Any] = [:]
+        for card in ws.cards {
+            guard let v = cardViews[card.id] else { continue }
+            for (id, _) in v.summaryViews {
+                let m = summaryModels[id]
+                out[id.uuidString] = ["state": m?.state ?? "", "line": m?.line ?? "", "turns": m?.log?.turns.count ?? -1,
+                                      "visible": card.selectedTabID == id, "asleep": m?.asleepSince != nil,
+                                      "surface": v.surface(for: id) != nil]
+            }
+        }
+        return out
+    }
+
+    // MARK: - Tabs on another machine
+
+    /// Remote tabs the person just opened from the window: only these connect at once. A remote tab whose session is
+    /// started again later (after the Mac restarted) waits for Return.
+    private var remoteTabsToConnect: Set<UUID> = []
+
+    /// The marker chip of a tab on another machine: the machine's name, and "reconnecting" or "gave up" while its
+    /// connection is down (read from the tab's trace).
+    func remoteLabel(_ t: Tab) -> [String] {
+        guard let r = t.remote else { return [] }
+        let name = "on " + (settings.machines.first { $0.id == r.machine }?.name ?? "a removed machine")
+        switch remoteStates[t.id] {
+        case "retry", "dropped": return [name + " · reconnecting"]
+        case "gave-up": return [name + " · gave up"]
+        case "refused": return [name + " · login refused"]
+        default: return [name]
+        }
+    }
+
+    /// The trace of a remote tab: one `<UTC time> <event>` line per connect, drop, retry, give-up or refusal.
+    func remoteTrace(_ tab: UUID) -> URL {
+        paths.directory.appendingPathComponent("remote", isDirectory: true).appendingPathComponent("\(tab.uuidString).log")
+    }
+
+    /// The last event of each remote tab's trace, as the chip shows it.
+    private var remoteStates: [UUID: String] = [:]
+    private var remoteWatch: Timer?
+
+    /// Reads the remote tabs' traces every 2 s while there are any, and refreshes the chips when a state changed.
+    private func watchRemoteTabs() {
+        let tabs = store.state.workspaces.flatMap { $0.allTabs.filter { $0.remote != nil } }.map(\.id)
+        if tabs.isEmpty { remoteWatch?.invalidate(); remoteWatch = nil; remoteStates = [:]; return }
+        if remoteWatch == nil {
+            remoteWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.readRemoteStates() }
+            }
+        }
+        readRemoteStates()
+    }
+
+    private func readRemoteStates() {
+        var next: [UUID: String] = [:]
+        for ws in store.state.workspaces {
+            for t in ws.allTabs where t.remote != nil {
+                next[t.id] = RemoteTrace.lastEvent(at: remoteTrace(t.id))
+            }
+        }
+        if next != remoteStates { remoteStates = next; refreshChrome() }
+    }
+
+    var remoteDebugState: [String: Any] {
+        Dictionary(uniqueKeysWithValues: remoteStates.map { ($0.key.uuidString, $0.value) })
+    }
+
+    /// What a remote tab's new session runs (`ZmxSessions.remoteScript`).
+    func remoteScript(for tab: Tab) -> String {
+        guard let r = tab.remote else { return RemoteCommand.tabRefusalScript("this tab is not on another machine.") }
+        let connectNow = remoteTabsToConnect.remove(tab.id) != nil
+        guard let m = settings.machines.first(where: { $0.id == r.machine }) else {
+            return RemoteCommand.tabRefusalScript("its machine is no longer in Settings ▸ Machines.")
+        }
+        do {
+            try? FileManager.default.createDirectory(at: remoteTrace(tab.id).deletingLastPathComponent(), withIntermediateDirectories: true)
+            return RemoteCommand.tabScript(
+                machineName: m.name, run: try RemoteCommand.tab(r, machine: m),
+                retryRun: r.kind == .attach ? try RemoteCommand.tab(r, machine: m, options: ["-o", "BatchMode=yes", "-t"]) : nil,
+                connectNow: connectNow, trace: remoteTrace(tab.id).path)
+        } catch {
+            return RemoteCommand.tabRefusalScript("\(error)")
+        }
+    }
+
+    /// Opens a tab on another machine in a workspace, on the person's press (the sidebar's context menu): shows the
+    /// workspace and adds the tab to its focused card, which connects at once.
+    func openRemoteTab(in workspace: UUID, _ r: RemoteTab, title: String) {
+        guard store.state.workspace(workspace) != nil else { return }
+        let tab = Tab(title: title, remote: r)
+        remoteTabsToConnect.insert(tab.id)
+        store.mutate { s in
+            _ = s.selectWorkspace(workspace)
+            s.updateWorkspace(workspace) { _ = $0.addTab(tab) }
+        }
+    }
+
+    /// The remote tabs a workspace offers: a shell on each machine, in each of its folders cloned there, and an attach
+    /// on each machine with an attach command. Machines from Settings; folders from the workspace's record.
+    func remoteChoices(_ id: UUID) -> [SidebarRemoteChoice] {
+        guard let ws = store.state.workspace(id) else { return [] }
+        var out: [SidebarRemoteChoice] = []
+        for m in settings.machines {
+            var shells: [(String, RemoteTab)] = (ws.folders ?? []).compactMap { f in
+                f.path(on: m.id).map { ("\(f.name) (\($0))", RemoteTab(machine: m.id, kind: .shell, path: $0)) }
+            }
+            shells.append(("Home Folder", RemoteTab(machine: m.id, kind: .shell)))
+            let home = (ws.folders ?? []).first
+            let attach = (m.attach ?? "").isEmpty ? nil
+                : RemoteTab(machine: m.id, kind: .attach, path: home?.path(on: m.id), session: RemoteTab.suggestedSession(home?.name ?? ws.name))
+            out.append(SidebarRemoteChoice(machine: m.name, shells: shells, attach: attach))
+        }
+        return out
+    }
 
     // MARK: - Geometry and animation
 
@@ -741,6 +1000,11 @@ final class WorkspaceController: NSObject, SidebarHost {
     func focusTerminal() {
         guard !sidebarCard.sidebar.isEditing, let ws = selectedWorkspace, let card = ws.focusedCard,
               let v = cardViews[card.id] else { return }
+        if let sv = v.summaryView(for: card.selectedTab.id) {
+            if let r = window.firstResponder as? NSView, r.isDescendant(of: sv) { return }
+            window.makeFirstResponder(sv)
+            return
+        }
         if card.selectedTab.isWidget {
             // a widget keeps whatever it focused inside itself; otherwise its view takes the keyboard
             guard let w = v.widgetView(for: card.selectedTab.id) else { return }
@@ -757,8 +1021,9 @@ final class WorkspaceController: NSObject, SidebarHost {
         widgetClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
             guard let self, e.window === self.window, let ws = self.selectedWorkspace else { return e }
             let p = self.root.convert(e.locationInWindow, from: nil)
-            for card in ws.cards where card.selectedTab.isWidget && card.id != ws.focusedCardID {
-                guard let v = self.cardViews[card.id], let w = v.widgetView(for: card.selectedTab.id),
+            for card in ws.cards where card.id != ws.focusedCardID {
+                guard let v = self.cardViews[card.id],
+                      let w = v.widgetView(for: card.selectedTab.id) ?? v.summaryView(for: card.selectedTab.id),
                       w.convert(w.bounds, to: self.root).contains(p) else { continue }
                 self.store.mutate(.structure(animate: false), save: false) { $0.updateWorkspace(ws.id) { $0.focusCard(card.id) } }
             }
@@ -840,20 +1105,24 @@ final class WorkspaceController: NSObject, SidebarHost {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Shows the next tab, in sidebar order, where Claude waits for the user, else the next finished unread one
-    /// (Workspace ▸ Go to Next Waiting Session). False when there is none.
+    /// Shows the tab whose session started waiting for the user most recently, else the most recently finished unread
+    /// one; pressed again, the next older (Workspace ▸ Go to Next Waiting Session, `NextWaiting`). False when none.
     @discardableResult
     func selectNextWaitingSession() -> Bool {
         let tabs = store.state.workspaces.flatMap(\.allTabs).map(\.id)
-        var waiting = Set<UUID>(), unread = Set<UUID>()
-        for t in tabs {
-            guard let a = agents.state(forTab: t) else { continue }
-            if a.phase == .needsInput { waiting.insert(t) } else if a.unread { unread.insert(t) }
+        var entries: [NextWaiting.Entry] = []
+        for (i, t) in tabs.enumerated() {
+            guard let a = agents.state(forTab: t), a.phase == .needsInput || a.unread else { continue }
+            entries.append(.init(id: t, waiting: a.phase == .needsInput, since: a.since, order: i))
         }
         let current = selectedWorkspace?.focusedCard?.selectedTab.id
-        guard let next = NextWaiting.pick(order: tabs, current: current, waiting: waiting, unread: unread) else { return false }
+        guard let next = NextWaiting.pick(entries: entries, current: current, last: lastWaitingJump) else { return false }
+        lastWaitingJump = entries.first { $0.id == next }
         return selectTab(next)
     }
+
+    /// Where ⌘J went last, as that tab was then: the walk back in time goes on from there.
+    private var lastWaitingJump: NextWaiting.Entry?
 
     func selectWorkspace(at index: Int) { store.mutate { $0.selectWorkspace(at: index) } }
     func selectAdjacentWorkspace(_ d: Int) { store.mutate { $0.selectAdjacentWorkspace(d) } }
@@ -981,7 +1250,9 @@ final class WorkspaceController: NSObject, SidebarHost {
                                                                      url: $0.entry.url) } ?? [],
                                directory: ws.focusedCard?.selectedTab.cwd ?? ws.cwd,
                                ports: ex?.ports ?? [], group: ws.group,
-                               labels: ws.labels ?? [])
+                               labels: ws.labels ?? [],
+                               linkedProject: linkOn && ws.project != nil, apart: linkOn && ws.groupApart == true,
+                               groupProblem: linkOn ? groupLink.problems[ws.id] : nil)
         }
     }
 
@@ -1000,25 +1271,82 @@ final class WorkspaceController: NSObject, SidebarHost {
     func sidebarSetPinned(_ id: UUID, _ pinned: Bool) { store.mutate(.cosmetic) { $0.setPinned(id, pinned) } }
     func sidebarDidEndInteraction() { focusTerminal() }
     var sidebarGroups: [SidebarGroup] {
-        store.state.groups.map { SidebarGroup(id: $0.id, name: $0.name, collapsed: $0.collapsed) }
+        store.state.groups.map {
+            SidebarGroup(id: $0.id, name: $0.name, collapsed: $0.collapsed, linked: linkOn && $0.link != nil,
+                         problem: linkOn ? groupLink.problems[$0.id] : nil)
+        }
+    }
+    private var linkOn: Bool { settings.groupCommands?.isOn == true }
+
+    /// The person's own change to the groups: with the group commands on, the other workspaces of a moved project
+    /// follow it, and what changed is queued to be saved there (`GroupLink.swift`). The control API's group methods
+    /// don't come through here: they stay local.
+    private func personGroups(_ change: (inout AppState) -> Void) {
+        let before = store.state
+        let on = linkOn
+        store.mutate(.cosmetic) { s in
+            change(&s)
+            guard on else { return }
+            let (pending, moved) = s.groupLinkChanges(from: before)
+            s.followProjects(moved)
+            s.queueGroupLink(pending)
+        }
+        if on { groupLink.kick() }
+    }
+    func sidebarSetApart(_ id: UUID, _ apart: Bool) {
+        store.mutate(.cosmetic) { s in s.updateWorkspace(id) { $0.groupApart = apart ? true : nil } }
+        // back with its project: the next read places it
+        if !apart { groupLink.kick() }
     }
     func sidebarNewGroup(_ ids: [UUID]) -> UUID? {
         var made: UUID?
         let names = Set(store.state.groups.map(\.name))
         let name = (1...).lazy.map { $0 == 1 ? "Group" : "Group \($0)" }.first { !names.contains($0) }!
-        store.mutate(.cosmetic) { made = $0.createGroup(name: name, workspaces: ids) }
+        personGroups { made = $0.createGroup(name: name, workspaces: ids) }
         return made
     }
-    func sidebarSetGroup(_ ids: [UUID], _ group: UUID?) { store.mutate(.cosmetic) { $0.setGroup(ids, to: group) } }
+    func sidebarSetGroup(_ ids: [UUID], _ group: UUID?) { personGroups { $0.setGroup(ids, to: group) } }
     func sidebarMoveWorkspaces(_ ids: [UUID], before anchor: UUID?, group: UUID?) {
-        store.mutate(.cosmetic) { $0.moveWorkspaces(ids, before: anchor, group: group) }
+        personGroups { $0.moveWorkspaces(ids, before: anchor, group: group) }
     }
     func sidebarMoveGroup(_ id: UUID, before anchor: UUID?) { store.mutate(.cosmetic) { $0.moveGroup(id, before: anchor) } }
-    func sidebarRenameGroup(_ id: UUID, to name: String) { store.mutate(.cosmetic) { $0.renameGroup(id, to: name) } }
+    func sidebarRenameGroup(_ id: UUID, to name: String) { personGroups { $0.renameGroup(id, to: name) } }
     func sidebarSetGroupCollapsed(_ id: UUID, _ collapsed: Bool) {
         store.mutate(.cosmetic) { $0.setGroupCollapsed(id, collapsed) }
     }
-    func sidebarUngroup(_ id: UUID) { store.mutate(.cosmetic) { $0.ungroup(id) } }
+    func sidebarUngroup(_ id: UUID) { personGroups { $0.ungroup(id) } }
+    func sidebarPlaces(_ id: UUID) { places?.showPlaces(id) }
+    func sidebarExport(_ id: UUID) { places?.export(id) }
+    func sidebarImport() { places?.importWorkspaces() }
+    func sidebarRemoteChoices(_ id: UUID) -> [SidebarRemoteChoice] { remoteChoices(id) }
+    func sidebarSleepCounts(_ id: UUID) -> (sleepable: Int, asleep: Int) { (sleepableTabs(id).count, asleepTabs(id).count) }
+    func sidebarSleep(_ id: UUID) { sleep(tabs: sleepableTabs(id)) }
+    func sidebarWake(_ id: UUID) { wake(tabs: asleepTabs(id)) }
+    func sidebarOpenRemote(_ id: UUID, _ tab: RemoteTab, title: String) { openRemoteTab(in: id, tab, title: title) }
+    func sidebarAttachRemote(_ id: UUID, _ tab: RemoteTab) {
+        guard let m = settings.machines.first(where: { $0.id == tab.machine }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Attach to a session on \(m.name)"
+        alert.informativeText = "meum runs, in a new tab: ssh -t -- \(m.host) \(m.attach ?? "")\n"
+            + "with {name} the session name below. The session must already be running there: meum starts none."
+        let field = NSTextField(string: tab.session ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Attach")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        if let why = RemoteTab.sessionProblem(name) {
+            let a = NSAlert()
+            a.messageText = why
+            a.runModal()
+            return
+        }
+        var t = tab
+        t.session = name
+        openRemoteTab(in: id, t, title: name)
+    }
     func sidebarOpenPort(_ port: Int) {
         if let url = URL(string: "http://localhost:\(port)") { openURL(url) }
     }

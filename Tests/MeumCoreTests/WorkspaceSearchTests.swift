@@ -18,10 +18,10 @@ final class WorkspaceSearchTests: XCTestCase {
         XCTAssertEqual(WorkspaceSearch.fuzzy("MM", in: "meum-main")?.1, [0, 5])
         XCTAssertEqual(WorkspaceSearch.fuzzy("um", in: "Müller-um")?.1, [7, 8])
         XCTAssertNotNil(WorkspaceSearch.fuzzy("mull", in: "Müller"))     // accents don't matter
-        XCTAssertGreaterThan(f("mm", "meum-main"), f("mm", "Summit rev1")) // initials beat letters inside a word
-        XCTAssertGreaterThan(f("mm", "meum-main"), f("mm", "Gemma rev1"))
-        XCTAssertGreaterThan(f("orion", "Orion rev1"), f("orion", "o-r-i-o-n"))   // a word typed out beats initials
-        XCTAssertGreaterThan(f("rev", "Orion rev1"), f("rev", "r-e-v"))           // also at a later word
+        XCTAssertGreaterThan(f("mm", "meum-main"), f("mm", "Summit notes")) // initials beat letters inside a word
+        XCTAssertGreaterThan(f("mm", "meum-main"), f("mm", "Hammock notes"))
+        XCTAssertGreaterThan(f("orion", "Orion beta"), f("orion", "o-r-i-o-n"))   // a word typed out beats initials
+        XCTAssertGreaterThan(f("beta", "Orion beta"), f("beta", "b-e-t-a"))           // also at a later word
     }
 
     func testEmptyQueryListsThePreviousWorkspaceFirstAndTheCurrentLast() {
@@ -45,12 +45,12 @@ final class WorkspaceSearchTests: XCTestCase {
     }
 
     func testEveryWordMustMatchSomewhere() {
-        var a = ws("Orion rev1", cwd: "/Users/x/code/orion_rev1")
+        var a = ws("Orion beta", cwd: "/Users/x/code/orion_beta")
         a.labels = ["staging"]
         let b = ws("Orion site")
         let s = AppState(workspaces: [a, b])
-        XCTAssertEqual(titles(WorkspaceSearch.results(s, query: "orion staging", home: "/Users/x")), ["Orion rev1"])
-        XCTAssertEqual(titles(WorkspaceSearch.results(s, query: "orion", home: "/Users/x")), ["Orion rev1", "Orion site"])
+        XCTAssertEqual(titles(WorkspaceSearch.results(s, query: "orion staging", home: "/Users/x")), ["Orion beta"])
+        XCTAssertEqual(titles(WorkspaceSearch.results(s, query: "orion", home: "/Users/x")), ["Orion beta", "Orion site"])
         XCTAssertEqual(WorkspaceSearch.results(s, query: "orion staging", home: "/Users/x")[0].titleMatches, [0, 1, 2, 3, 4])
     }
 

@@ -107,6 +107,7 @@ public enum Shortcuts {
             .init("nextWorkspace", "Next Workspace", "Workspace", "shift+cmd+]"),
             .init("goToWorkspace", "Go to Workspace…", "Workspace", "cmd+p"),
             .init("nextWaiting", "Go to Next Waiting Session", "Workspace", "cmd+j"),
+            .init("replies", "Replies…", "Workspace", "shift+cmd+j"),
         ]
         for i in 1...9 { a.append(.init("workspace\(i)", "Workspace \(i)", "Workspace", "cmd+\(i)")) }
         a += [
@@ -116,6 +117,8 @@ public enum Shortcuts {
             .init("splitRight", "Split Right", "Terminal", "cmd+d"),
             .init("splitDown", "Split Down", "Terminal", "shift+cmd+d"),
             .init("zoomCard", "Zoom Card", "Terminal", "shift+cmd+return"),
+            .init("sessionSummary", "Show Session Summary", "Terminal", "opt+cmd+j"),
+            .init("sleepTab", "Put Tab to Sleep", "Terminal", ""),
             .init("closeTab", "Close Tab", "Terminal", "cmd+w"),
             .init("previousTab", "Previous Tab", "Terminal", "cmd+["),
             .init("nextTab", "Next Tab", "Terminal", "cmd+]"),

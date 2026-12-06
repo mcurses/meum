@@ -41,9 +41,11 @@ final class APIDocTests: XCTestCase {
         `invalid_params`, `not_found`, `conflict`, `unavailable`, `forbidden`, `internal`. `system.ping` lists the methods
         a running meum serves; a client should ask before it relies on a newer one. Changes are additions only: a new
         method, a new optional parameter with a default, a new field in an answer, a new setting. Removals so far: 0.5.5
-        dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); after 0.5.7 the setting
-        `sidebarShowMetadata` went and `boardOpenFolders`/`boardOpenSuffixes` became `linkOpenFolders`/`linkOpenSuffixes`,
-        all three still answered for one release (Settings, below).
+        dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); 0.5.7 removed the setting
+        `sidebarShowMetadata` and renamed `boardOpenFolders`/`boardOpenSuffixes` to `linkOpenFolders`/`linkOpenSuffixes`;
+        the three old keys answered in 0.5.7 only and are gone in 0.5.8. 0.5.8 also dropped `workspace.setMeta` and
+        `meum workspace meta`, with nothing in their place (no tool called them); a workspace's `metadata` keeps what was
+        set before.
 
         The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
         whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
@@ -75,8 +77,10 @@ final class APIDocTests: XCTestCase {
         for e in events { s += "- `\(e.name)`: \(e.doc)\n" }
         s += "\n## Settings\n\nThe keys of `settings.get` and `settings.set` (generated from `SettingsJSON.documented`).\n\n"
         for k in SettingsJSON.documented { s += "- `\(k.key)`: \(k.doc).\n" }
-        s += "\nStill answered, going away:\n\n"
-        for k in SettingsJSON.retired { s += "- `\(k.key)`: \(k.doc).\n" }
+        if !SettingsJSON.retired.isEmpty {
+            s += "\nStill answered, going away:\n\n"
+            for k in SettingsJSON.retired { s += "- `\(k.key)`: \(k.doc).\n" }
+        }
         return s
     }
 

@@ -31,10 +31,17 @@ import MeumCore
 ///   agent TAB|focused running|idle|needsInput|end [unread]   feeds a synthetic Claude hook to the agent tracker
 ///   snapshot TAB|focused SESSIONID      stores an AgentSnapshot on the tab (for the resume path)
 ///   rename-ui                           opens the sidebar's inline rename for the selected workspace
+///   replies toggle|close               Replies (⇧⌘J); its state is "replies" in dump-model
+///   replies select TAB | replies draft TAB TEXT | replies send TAB | replies shot FILE   the reply field, driven
+///   remote MACHINE shell [PATH] | remote MACHINE attach SESSION   a tab on another machine, as the sidebar's menu opens it
+///   group commands GET SET | group new I [I…] | group move I NAME|none | group rename NAME NEW | group ungroup NAME
+///   group apart I on|off | group read      the sidebar's group acts as the person does them (Settings ▸ Groups for
+///                                       `commands`; GET and SET are file paths of scripts, no spaces)
+///   summary toggle                     the focused tab between terminal and session summary (⌥⌘J); "summaries" in dump-model
 ///   switcher toggle|close  switcher query TEXT   Go to Workspace (⌘P), TEXT typed into its field; its state is
 ///                                       "switcher" in dump-model (ranking: WorkspaceSearchTests)
-///   shot sidebar|setup FILE             a PNG of the sidebar's rows (custom drawing only, on a dark ground) or of the
-///                                       shown first-launch sheet
+///   shot sidebar|setup|window FILE      a PNG of the sidebar's rows (custom drawing only, on a dark ground), of the
+///                                       shown first-launch sheet, or of meum's main window
 ///   quit
 @MainActor
 final class DebugControl {
@@ -381,7 +388,7 @@ final class DebugControl {
         case "rename-ui":
             controller.renameSelectedWorkspace()
         case "shot":
-            guard args.count == 2 else { throw Failure(description: "shot sidebar|setup FILE") }
+            guard args.count == 2 else { throw Failure(description: "shot sidebar|setup|window FILE") }
             let png: Data?
             switch args[0] {
             case "sidebar":
@@ -394,7 +401,13 @@ final class DebugControl {
                 img.unlockFocus()
                 png = img.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
             case "setup": png = setup?.snapshot()
-            default: throw Failure(description: "shot sidebar|setup FILE")
+            case "window":
+                // meum's own window drawn into an image (its views only; nothing else on the screen)
+                guard let v = controller.window.contentView,
+                      let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { throw Failure(description: "no window") }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                png = rep.representation(using: .png, properties: [:])
+            default: throw Failure(description: "shot sidebar|setup|window FILE")
             }
             guard let png else { throw Failure(description: "nothing to render") }
             try png.write(to: URL(fileURLWithPath: args[1]))
@@ -405,6 +418,69 @@ final class DebugControl {
             case "toggle": sw.toggle()
             case "query": sw.setQuery(rest.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) ?? "")
             default: throw Failure(description: "switcher toggle|close|query TEXT")
+            }
+        case "replies":
+            switch args.first ?? "" {
+            case "close": controller.replies.close()
+            case "toggle": controller.replies.toggle()
+            case "select", "draft", "send":
+                guard args.count >= 2, let t = UUID(uuidString: args[1]) else { throw Failure(description: "replies \(args[0]) TAB") }
+                switch args[0] {
+                case "select": controller.replies.debugSelect(t)
+                case "draft": controller.replies.debugDraft(t, rest.split(separator: " ", maxSplits: 2).dropFirst(2).first.map(String.init) ?? "")
+                default: controller.replies.send(t)
+                }
+            case "shot":
+                guard args.count == 2, let png = controller.replies.debugShot() else { throw Failure(description: "replies shot FILE (panel open)") }
+                try png.write(to: URL(fileURLWithPath: args[1]))
+            default: throw Failure(description: "replies toggle|close|select|draft|send|shot")
+            }
+        case "remote":
+            // what the sidebar's context menu does: a tab on the named machine, in the selected workspace
+            guard args.count >= 2, let ws = controller.selectedWorkspace,
+                  let m = controller.settings.machines.first(where: { $0.name == args[0] }) else {
+                throw Failure(description: "remote MACHINE shell [PATH] | remote MACHINE attach SESSION")
+            }
+            switch args[1] {
+            case "shell": controller.openRemoteTab(in: ws.id, RemoteTab(machine: m.id, kind: .shell, path: args.dropFirst(2).first),
+                                                   title: m.name)
+            case "attach": controller.openRemoteTab(in: ws.id, RemoteTab(machine: m.id, kind: .attach, session: args.dropFirst(2).first ?? ws.name),
+                                                    title: m.name)
+            default: throw Failure(description: "remote MACHINE shell|attach")
+            }
+        case "summary":
+            guard args.first == "toggle" else { throw Failure(description: "summary toggle") }
+            controller.toggleSummary()
+        case "sleep":
+            // sleep toggle (the focused tab, as the menu) | sleep workspace | sleep wake-workspace
+            guard let ws = controller.selectedWorkspace else { throw Failure(description: "no workspace") }
+            switch args.first {
+            case "toggle": controller.toggleSleep()
+            case "workspace": controller.sleep(tabs: controller.sleepableTabs(ws.id))
+            case "wake-workspace": controller.wake(tabs: controller.asleepTabs(ws.id))
+            default: throw Failure(description: "sleep toggle|workspace|wake-workspace")
+            }
+        case "group":
+            let ws = controller.store.state.workspaces
+            func w(_ i: String) throws -> UUID {
+                guard let n = Int(i), ws.indices.contains(n) else { throw Failure(description: "no workspace \(i)") }
+                return ws[n].id
+            }
+            func g(_ name: String) throws -> UUID {
+                guard let x = controller.store.state.groups.first(where: { $0.name == name }) else { throw Failure(description: "no group \(name)") }
+                return x.id
+            }
+            switch args.first {
+            case "commands" where args.count == 3:
+                control?.settings?.setGroupCommands(GroupCommands(get: args[1], set: args[2]))
+            case "new" where args.count >= 2: _ = controller.sidebarNewGroup(try args.dropFirst().map(w))
+            case "move" where args.count == 3:
+                controller.sidebarSetGroup([try w(args[1])], args[2] == "none" ? nil : try g(args[2]))
+            case "rename" where args.count == 3: controller.sidebarRenameGroup(try g(args[1]), to: args[2])
+            case "ungroup" where args.count == 2: controller.sidebarUngroup(try g(args[1]))
+            case "apart" where args.count == 3: controller.sidebarSetApart(try w(args[1]), args[2] == "on")
+            case "read": controller.groupLink.kick()
+            default: throw Failure(description: "group commands|new|move|rename|ungroup|apart|read")
             }
         case "quit":
             AppQuit.now()
@@ -511,6 +587,7 @@ final class DebugControl {
                 "contentWidth": controller.sidebarCard.scroll.contentView.frame.width,
             ] as [String: Any],
             "switcher": controller.switcher.debugState,
+            "replies": controller.replies.debugState, "summaries": controller.summaryDebugState, "groupLink": controller.groupLink.debugState, "remote": controller.remoteDebugState,
             "offers": controller.offerView.items.map { ["id": $0.id, "team": $0.team, "trusted": $0.teamTrusted,
                                                          "note": OfferView.note($0)] as [String: Any] },
             "dividers": controller.dividerViews.map { id, v in

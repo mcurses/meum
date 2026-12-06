@@ -48,6 +48,7 @@ final class TerminalCardView: CardHostView {
         // animation's end commits the final sizes
         for s in surfaces.values where s.frame != surfaceArea.bounds { s.frame = surfaceArea.bounds }
         for v in widgetViews.values { v.frame = surfaceArea.bounds }
+        for v in summaryViews.values { v.frame = surfaceArea.bounds }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -70,8 +71,28 @@ final class TerminalCardView: CardHostView {
 
     func select(_ tab: UUID) {
         selectedTabID = tab
-        for (id, s) in surfaces { s.setVisible(id == tab) }
+        for (id, s) in surfaces { s.setVisible(id == tab && summaryViews[id] == nil) }
         for (id, v) in widgetViews { v.isHidden = id != tab }
+        for (id, v) in summaryViews { v.isHidden = id != tab }
+    }
+
+    /// Tabs shown as their session's summary: the view lies over the (hidden) surface, which keeps running.
+    private(set) var summaryViews: [UUID: NSView] = [:]
+
+    func summaryView(for tab: UUID) -> NSView? { summaryViews[tab] }
+
+    func showSummary(_ view: NSView, for tab: UUID) {
+        summaryViews[tab] = view
+        view.frame = surfaceArea.bounds
+        view.autoresizingMask = [.width, .height]
+        surfaceArea.addSubview(view, positioned: .above, relativeTo: nil)
+        if let t = selectedTabID { select(t) }
+    }
+
+    func hideSummary(tab: UUID) {
+        guard let v = summaryViews.removeValue(forKey: tab) else { return }
+        v.removeFromSuperview()
+        if let t = selectedTabID { select(t) }
     }
 
     func widgetView(for tab: UUID) -> NSView? { widgetViews[tab] }

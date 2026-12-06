@@ -57,7 +57,11 @@ Read first: `docs/design/sidebar-widgets-extensibility.md` (principles, layers) 
 ```
 AppState      { version, workspaces: [Workspace], groups: [WorkspaceGroup], selectedWorkspaceID: UUID? }
 Workspace     { id, name, color: String? (hex), icon: String?, pinned: Bool, metadata: [String: String]?, cwd: String?,
-                root: LayoutNode?, focusedCardID: UUID?, group: UUID?, labels: [String]? }
+                root: LayoutNode?, focusedCardID: UUID?, group: UUID?, labels: [String]?,
+                folders: [ProjectFolder]?, livesOn: WorkspacePlace?, ownWorkingCopy: Bool? }   // nil: the defaults
+ProjectFolder { id (its git remote URL, else "name:<name>"), name, remote: String?, paths: [machine: path], setup: String? }
+WorkspacePlace = .thisMachine | .anotherMachine(UUID) | .both(UUID)
+Machine       { id, name, host }                                // in Settings.machines; "this machine" is implicit
 WorkspaceGroup { id, name, collapsed: Bool }                    // a collapsible group of rows in the sidebar
 LayoutNode    = .split(Split) | .card(Card)
 Split         { id, axis: .horizontal | .vertical, ratio: Double (0.1…0.9), first: LayoutNode, second: LayoutNode }
@@ -78,6 +82,73 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
 - Persistence: JSON at `layout.json`, atomic write, saved on every structural mutation. The model carries a
   `version` field.
 
+### Places: where a workspace lives (`Places.swift`, `WorkspaceTransfer.swift`)
+
+- A workspace lists its folders in order; the first is its home (`cwd` follows it). A folder's identity is its git
+  remote URL, else its name, so two workspaces listing the same remote share one record (setup command); each keeps
+  its own path on this machine. A workspace saved before folders gets its list from `cwd` at load (none when `cwd` is
+  the home folder); old files decode unchanged.
+- It lives on this machine (default), another machine, or both. Another machine is refused, with a sentence why,
+  while any folder has no git remote. "Own working copy per session" defaults to off on this machine only, on
+  otherwise.
+- Export writes definitions (name, colour, icon, folders with remote and setup, place, the machines named, no paths).
+  Import is content, not consent: `ImportPlan` lists the workspaces, the machine hosts and the setup commands a file
+  carries; the app adds them only after the person confirms in a sheet, and runs nothing.
+- A machine (Settings ▸ Machines) is a name, an ssh host and, optionally, one attach command (`screen -dr {name}`,
+  `tmux attach -t {name}`; `{name}` and `{path}` are filled in POSIX-quoted). The attach command is not exported.
+- Clone on <machine> (`RemoteCommands.swift`, `CloneSheet.swift`, from "Where it lives…"): the sheet shows the two
+  commands first, with an editable path (default `~/code/<repo>`), and runs them only on the person's press, each as
+  `/usr/bin/ssh -o BatchMode=yes -T -- <host> '<command>'` through `Process` (no local shell; the host is one argv
+  element after `--`; no forwarding options), streaming the output into the sheet:
+  `git clone -- '<remote>' <path>`, then `cd <path> && <setup>`. A clone that exits 0 records its path on that
+  machine in the folder record (`paths[<machine id>]`); a setup that exits 0 records that it ran there
+  (`setupDone`). A failed clone records nothing; a failed setup leaves it unmarked ("Run Setup on <machine>…" retries).
+- Tabs on another machine (`RemoteTab.swift`, from a workspace's context menu): "New Tab on <machine>" (a login shell
+  in a folder cloned there, or the home folder) and "Attach to Session on <machine>…" (asks for the session name).
+  The tab stores the machine's id, never its host. Its zmx session runs a local `sh` script around
+  `ssh -t -- <host> [<command>]`. When ssh stops, the tab says "[stopped on <machine>: connection closed]" (exit 255)
+  or names the exit code. ssh exiting 0 (the remote shell ended, or the session was detached) closes the tab.
+  - An attach tab tries again by itself on a dropped connection (the lid closed, the network changed): the same
+    command with `BatchMode=yes`, so an unseen try never stops at a password or host-key prompt; pauses of 2, 4, 8 …
+    up to 60 s; it gives up 15 minutes after the drop and then waits for Return. When ssh says the login was refused
+    or the host key changed, it stops at once and says so. After the Mac restarted it connects by itself the same way:
+    attaching starts nothing new there.
+  - A shell tab waits for Return, and says why: a new shell is not the old one, so what ran in it is gone. Only a
+    shell tab the person just opened connects at once.
+  - Each tab appends its events (connecting, dropped, retry, gave-up, refused, ended) to
+    `<state>/remote/<tab>.log`, which counts its reconnects and give-ups. The tab strip shows a chip "on <machine>",
+    with "reconnecting", "gave up" or "login refused" while it is down; a remote tab keeps no cwd here.
+- What the other machine gets, and what it doesn't: it is passive. meum runs there only the clone, the setup command
+  and the tab commands above, each on a press in the window. It starts no session, no agent and no daemon there,
+  never logs in to Claude or any agent there, and forwards nothing (no `-R`, `-L`, `-W`, no agent or X11 forwarding
+  beyond the person's own ssh config): meum's control socket never reaches the other machine, so programs there can't
+  drive meum, and meum hears no agent state from there. Passwords and new host keys are answered in a tab (the clone
+  sheet's ssh runs without a terminal and says so).
+- **Security condition:** no CLI command, MCP tool or socket method sets or changes machines, hosts, attach
+  commands, setup commands, folder paths, clone records or where a workspace lives, starts a clone, or opens a tab on
+  another machine. These are the person's own acts in meum's window ("Where it lives…", Settings ▸ Machines,
+  Import…, the workspace's context menu). `machines` is not a `settings.set` key, and `tab.paste` refuses a tab on
+  another machine (no typing into it, no Return to reconnect). The API shows folders, clones and places read-only,
+  machines by id and name, never a host or attach command. `PlacesAPITests.testNoControlPathSetsPlaces` holds this.
+
+### Groups kept elsewhere (`GroupLink.swift`, `GroupLinkRunner.swift`)
+
+- Settings ▸ Groups holds two commands (get, set); the link is on only with both. meum knows nothing of what is behind
+  them: it passes a workspace's home folder on this Mac and gets back a project address and that project's group.
+  The contract is in `GroupLink.swift`'s header and in Help ▸ Groups Kept Elsewhere.
+- The runner calls them one at a time, off the main thread, as `$SHELL -l -c` in the home folder with JSON on stdin,
+  20 s timeout, stdout capped at 4 MB: first the queue, oldest first, then a read whose answer is applied only when
+  nothing was queued meanwhile. It runs at launch, after the person's group acts, when the folders change, when the
+  commands change, and every 5 minutes.
+- Only the person's acts in the sidebar are sent (`WorkspaceController.personGroups`): a project's other workspaces
+  follow a moved one, except those kept apart on this Mac (`Workspace.groupApart`), whose placement is never sent.
+  A workspace with no project stays where it was put. Dissolving one of meum's own (unlinked) groups sends nothing.
+- A failed write stays in `AppState.groupLinkQueue` (saved, so it survives a restart), is shown as "!" on the group's
+  header or, for a workspace taken out of a group, on its row, and is never undone here. A failed read changes
+  nothing; a folder left out of an answer is unknown, not "no project"; a group gone there is unlinked and kept.
+- **Security condition:** the commands are set only in Settings (`AppSettings.setGroupCommands`); `groupCommands` is
+  not a `settings.set` key, and the control API's group methods stay local (nothing they do is sent).
+
 ## Control channel (MeumControl)
 
 - **Transport:** unix socket `MEUM_SOCKET`, newline-delimited JSON, one request per line.
@@ -93,15 +164,34 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - Input: hook events keyed by tab.
   - Per tab: `{sessionID, configDir, transcriptPath, cwd, phase: running | idle | needsInput, unread: Bool, updatedAt}`.
   - Transitions:
-    - `SessionStart` → idle; record the session id, overwriting the old one (fork gives a new id).
+    - `SessionStart` → idle; record the session id, overwriting the old one (fork gives a new id). Source `compact`
+      with the same id keeps the phase: an auto-compaction happens mid-turn.
     - `UserPromptSubmit` → running.
-    - `Stop` → idle, unread = true unless that tab is focused.
+    - `Stop` → idle, unread = true unless that tab is focused, and only when the person's own prompt started the turn
+      (TurnOrigin reads the transcript's prompt origins since the previous turn's end); a turn only a delivered message
+      or a background task's notice started leaves the read state as it was. A `UserPromptSubmit` with such a prompt
+      doesn't clear an unread mark either.
     - `Notification(permission_prompt | elicitation_dialog)` → needsInput, unread. `idle_prompt` is ignored: Claude Code
       sends it 60 s after every finished turn, which `Stop` already covers.
+    - `PostToolUse` of the main session (no `agent_id`) while needsInput → running: answering a question or a
+      permission sends no `UserPromptSubmit`. Ignored in any other phase.
     - `SessionEnd` → remove.
   - Dedupe identical events.
   - Workspace summary: live session count, any unread, any needsInput, and how many sessions need input or are unread
     (the sidebar draws one dot per session).
+  - Replies (⇧⌘J, RepliesPanel): ReplyLog reads a session's transcript tail and lists its turns from the person's last
+    prompt on (who started each, the answer it ended with) plus Claude Code's own latest recap. Read-only; opening it
+    marks nothing read.
+  - Session summary (⌥⌘J, `Tab.summary`, SessionSummary.swift): a Claude tab shows its state, its last line and its
+    ReplyLog over its terminal, which keeps running hidden. In a small card only the top line shows: the collapsed
+    widget of an on-call session.
+  - Sleeping tabs (Terminal ▸ Put Tab to Sleep, the sidebar's Put Claude Tabs to Sleep; `Tab.asleep`, a `TabSleep`
+    with the time and whether its last answer was unread): the tab's zmx session is killed and the tab gets no
+    surface; it shows the session summary instead, read from its stored transcript path. The signal ends the session
+    as "other", so the agent snapshot stays. Only a Claude tab on this Mac that is neither working nor waiting for the
+    person can sleep. Waking (the summary's Wake button or Return, the menu) clears `asleep`; the next reconcile makes
+    a surface whose start command resumes the stored session, as after a restart; a hidden workspace's tab is started
+    in the background. Neither the startup resume nor `startIfHidden` starts an asleep tab.
   - `markRead(tab | workspace)`.
 - **Resume builder:** `AgentSnapshot` → the shell command to resume:
   `cd <dir> && CLAUDE_CONFIG_DIR=<config dir> claude --resume <id>`, `<dir>` being the folder the session was started
@@ -109,7 +199,7 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   dir is `~/.claude`, because setting it explicitly broke login in the spike.
 - **Hook installer:** `meum hooks status | install | uninstall [--config-dir DIR …]`.
   - Default target: every `~/.claude*` directory that has a `settings.json` or credentials.
-  - It writes one `meum-hook` entry for SessionStart, UserPromptSubmit, Stop, Notification and SessionEnd.
+  - It writes one `meum-hook` entry for SessionStart, UserPromptSubmit, Stop, Notification, PostToolUse and SessionEnd.
   - It merges and never clobbers other hooks, it is idempotent, and it backs up `settings.json.bak-<timestamp>`
     before writing.
   - `install` without `--yes` only prints the planned diff.
@@ -134,7 +224,7 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - under it, attached, the **sidebar widget cards** (native widgets, `docs/design/sidebar-widgets-extensibility.md`);
   - the **terminal cards** of the selected workspace, tiled from the BSP with even gaps.
 
-  All cards are rounded and shadowed (use `NSShadow`, not `layer.shadow*`), with a wallpaper-glass background
+  All cards are rounded and shadowed (use `NSShadow`, not `layer.shadow*`), with the glass background
   (defaults blur 4, tint 0.35). Clicks in gaps pass through (setting
   `gapsCatchClicks`, default false).
 - **Card:** a slim tab strip (title, agent dot per tab, close, +) over one libghostty surface (the selected tab).
@@ -153,7 +243,7 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - If a tab's zmx session is gone (after a reboot) and the tab has an `AgentSnapshot`, start the resume command
     in the new session. Otherwise start a plain shell in the tab's cwd.
 - **Default keys:**
-  - ⌘N new workspace; ⌘1…9 select workspace; ⌘⇧[ / ⌘⇧] previous/next workspace; ⌘J next waiting session
+  - ⌘N new workspace; ⌘1…9 select workspace; ⌘⇧[ / ⌘⇧] previous/next workspace; ⌘J the newest waiting (then unread) session, again for the next older
   - the full, current list: Help ▸ Keyboard Shortcuts (`Sources/MeumCore/Shortcuts.swift`)
   - ⌘T new tab in the focused card; ⌘D split right; ⌘⇧D split down
   - ⌘W close tab; ⌘⌥←↑→↓ focus card; ⌃⌘←↑→↓ resize split; ⌘[ / ⌘] previous/next tab in card
@@ -175,6 +265,35 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
 - Look at the screenshots.
 - Checks run an isolated test instance (`scripts/run-test-app.sh`: its own state, widgets and zmx namespace), never
   the user's own meum, and end only the processes they started.
+
+## What meum reads of Claude Code
+
+Everything meum takes from Claude Code, in one place: none of it is a published interface of Claude Code, so each
+row is something a Claude Code release can change. The last column says what a user would notice.
+
+| What | Where meum reads it | What meum does with it | When it changes |
+|---|---|---|---|
+| Hook events `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`, `PostToolUse`, `SessionEnd` | `meum-hook`, entered in each config folder's `settings.json` (`HookInstaller.events`) | the tab's phase (running, idle, waiting), unread, the resume snapshot | the dots stop changing; tabs no longer resume |
+| Hook payload: `hook_event_name`, `session_id`, `transcript_path`, `cwd`; `notification_type` `permission_prompt` and `elicitation_dialog` (`idle_prompt` ignored); `SessionEnd` `reason` (`other` keeps the snapshot) | `AgentTracker.apply`, stdin JSON | as above; which session a tab holds | as above |
+| Hook environment: `CLAUDE_CONFIG_DIR`, `CLAUDE_PROJECT_DIR` | `meum-hook` | the profile a session belongs to; the folder it is resumed in | a session resumes in the wrong profile or folder |
+| A hook's stdout on `SessionStart` and `UserPromptSubmit` goes into the session's context | `meum-hook` prints it | tells the session it runs in a meum tab, and about the workspace's missing icon or colour (`agentIconAsk`) | sessions stop labelling tabs and setting icons |
+| Transcript path `<config dir>/projects/<slug>/<session>.jsonl` | `AgentTracker.configDir(fromTranscript:)` | the config dir when the hook environment has none; a transcript that is gone means nothing to resume | resume uses the default profile; a dead session is resumed |
+| The first `"cwd"` among a transcript's first 200 lines | `ResumeCommand.transcriptCwd` | the resume folder for snapshots saved before meum kept `projectDir` | such a tab resumes in its last folder |
+| `<config dir>/sessions/<pid>.json`: `sessionId`, `name` | `ClaudeSessionRecords.name` | the session's name on its tab and in Go to Workspace | names vanish |
+| Config folders `~/.claude` and `~/.claude-*` holding `settings.json` or `.credentials.json`; `settings.json` `hooks` and `enabledPlugins` (`meum@…`); `mcpServers.meum` in `.claude.json` (`~/.claude.json` for `~/.claude`) | `HookInstaller`, `ClaudeSetup` | which folders get the hook and the MCP entry; what the setup sheet still offers | the setup sheet offers what is done, or misses a profile |
+| The `claude` command: `claude --resume <id>`, `claude mcp add --scope user`; `CLAUDE_CONFIG_DIR` left unset for `~/.claude` (setting it broke login) | `ResumeCommand.build`, `ClaudeSetup`, run in a login shell | resuming a tab; adding meum's MCP server | tabs don't resume; setup fails |
+| Paste: an image path typed into the prompt is attached | `pasteboardText(imagesAsFiles:)` | a screenshot on the clipboard is saved as a PNG and its path pasted | a pasted screenshot arrives as a bare path |
+| Mouse reporting: Claude Code takes the mouse | `meumFindsLinks` | meum, not ghostty, finds the link under ⌘ | ⌘-click on a link does nothing in a Claude tab |
+| How Claude Code breaks a long path across rows (below) | `TerminalLinks.continuation` | a path over several rows opens whole | a broken path opens as its first row, or not at all |
+
+**How Claude Code breaks a long path.** Claude Code lays out its own text, so a word too long for a row is not
+wrapped by the terminal: Claude Code ends the row with a real line break and goes on in the next row, indented
+(two cells in its replies, more inside a list). The row it breaks is full to the last column, or ends one or two
+cells before it; a word that fits on a row is moved to the next row whole, never cut. Ghostty sees each row on its
+own, so meum joins a break when the row ends inside a word at most two cells before the edge, the next row's first
+word after its indent continues it, the two could not have fit on one row, and the joined text resolves to a file,
+folder or URL. A full row that does not join that way is taken as the terminal's own wrap. A change in this layout
+(a different indent, a hyphen at the break, breaking earlier in the row) shows up as links that stop at the row's end.
 
 ## Integration notes (as built)
 

@@ -35,9 +35,21 @@ public final class AgentService: @unchecked Sendable {
         }
 
         let projectDir = (params["projectDir"] ?? params["project_dir"])?.stringValue
+        // a turn the person's prompt did not start ends without an unread mark (read before taking the lock: file I/O)
+        var personsTurn = true
+        switch payload["hook_event_name"]?.stringValue {
+        case "UserPromptSubmit":
+            if let p = payload["prompt"]?.stringValue { personsTurn = !TurnOrigin.isDelivered(prompt: p) }
+        case "Stop":
+            if let path = payload["transcript_path"]?.stringValue, !path.isEmpty {
+                personsTurn = TurnOrigin.startedByPerson(transcript: path) ?? true
+            }
+        default: break
+        }
         lock.lock()
         starting[tab] = nil
-        let outcome = tracker.apply(tab: tab, configDir: configDir, projectDir: projectDir, payload: payload, at: now())
+        let outcome = tracker.apply(tab: tab, configDir: configDir, projectDir: projectDir, payload: payload, at: now(),
+                                     personsTurn: personsTurn)
         lock.unlock()
 
         let name: String
@@ -91,6 +103,20 @@ public final class AgentService: @unchecked Sendable {
         let set = states.compactMap { t, s in tracker.restore(tab: t, state: s).map { (t, $0) } }
         lock.unlock()
         for (t, s) in set { bus.publish("agent.changed", ["tab": .string(t), "agent": s.json]) }
+    }
+
+    /// The tabs with a known session and where its records are: (tab, session id, config dir).
+    public var sessionsToCheck: [(tab: String, sessionID: String, configDir: String?)] {
+        lock.lock(); defer { lock.unlock() }
+        return tracker.agents.map { ($0.key, $0.value.sessionID, $0.value.configDir) }
+    }
+
+    /// Applies Claude Code's session records (see `AgentTracker.applyRecord`), keyed by tab.
+    public func applyRecords(_ records: [String: ClaudeSessionRecord]) {
+        lock.lock()
+        let changed = records.compactMap { t, r in tracker.applyRecord(tab: t, r).map { (t, $0) } }
+        lock.unlock()
+        for (t, s) in changed { bus.publish("agent.changed", ["tab": .string(t), "agent": s.json]) }
     }
 
     /// Call when meum starts `claude --resume` in a tab: until its first hook the tab counts as starting.

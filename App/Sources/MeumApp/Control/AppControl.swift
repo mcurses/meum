@@ -100,6 +100,7 @@ final class AppControl {
             MainActor.assumeIsolated {
                 self?.refreshPorts()
                 self?.agents.checkStarting()
+                self?.refreshSessionRecords()
             }
         }
         silentTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -296,6 +297,29 @@ final class AppControl {
         }
     }
 
+    private var recordScanRunning = false
+
+    /// Reads Claude Code's records of the tabs' sessions (one folder read per config dir) and lets them correct a
+    /// state a missed hook left behind.
+    func refreshSessionRecords() {
+        guard !recordScanRunning else { return }
+        let wanted = agents.sessionsToCheck
+        guard !wanted.isEmpty else { return }
+        recordScanRunning = true
+        let service = agents
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var byDir: [String: [String: ClaudeSessionRecord]] = [:]
+            var found: [String: ClaudeSessionRecord] = [:]
+            for w in wanted {
+                let key = w.configDir ?? ""
+                if byDir[key] == nil { byDir[key] = ClaudeSessionRecords.all(configDir: w.configDir) }
+                if let r = byDir[key]?[w.sessionID] { found[w.tab] = r }
+            }
+            service.applyRecords(found)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.recordScanRunning = false } }
+        }
+    }
+
     /// Marks tabs where claude runs but meum has heard no hook from it (hooks not installed in that profile, the
     /// script missing, or a claude started before the hooks were): the tab shows a hollow dot that says so.
     func refreshSilentAgents() {
@@ -435,7 +459,13 @@ final class LiveAgentStateSource: AgentStateSource {
         case .idle: phase = .idle
         case .needsInput: phase = .needsInput
         }
-        return TabAgentState(phase: phase, unread: s.unread)
+        return TabAgentState(phase: phase, unread: s.unread, since: s.since)
+    }
+
+    func transcriptPath(forTab tab: UUID) -> String? { service.state(of: tab.uuidString)?.transcriptPath }
+
+    func claudeSession(forTab tab: UUID) -> (id: String, configDir: String?)? {
+        service.state(of: tab.uuidString).map { ($0.sessionID, $0.configDir) }
     }
 
     func summary(forWorkspace ws: Workspace) -> WorkspaceAgentSummary {

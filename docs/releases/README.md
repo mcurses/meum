@@ -3,6 +3,11 @@
 Each release has its notes here as `<version>.md`, committed before the release is tagged; they become the GitHub
 release's text.
 
+Anything a release removes from the control API or the CLI that the last release had (a method, an answer or event
+field, a parameter, a `meum://` link, a CLI verb) gets one line `Removed: <item>` in the notes, named as
+`scripts/interface-diff` reports it (`workspace.setMeta`, `meum workspace meta`). The release check passes those and
+refuses a removal the notes don't name.
+
 Releases are built on the maintainer's Mac: `scripts/release.sh <version> --publish`, with `MEUM_RELEASE_GATE` set,
 runs the release checks (clean tree, VERSION and the plugin manifest, these notes, the zmx wire protocol, the MeumKit
 and control API interfaces) and the gate, builds, smoke-tests, signs and notarizes, pushes one commit with the

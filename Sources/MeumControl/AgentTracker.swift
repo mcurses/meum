@@ -18,8 +18,13 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var projectDir: String?
     public var phase: AgentPhase
     public var unread: Bool
+    /// While waiting: what for, as Claude Code's session record words it ("permission prompt"); nil when not known.
+    public var waitingFor: String?
     /// Seconds since 1970 of the last event applied (including duplicates-free refreshes).
     public var updatedAt: TimeInterval
+    /// Seconds since 1970 the session got its phase, or turned unread: when it started waiting or finished a turn the
+    /// person hasn't seen. Reading the tab leaves it alone. nil: not known (a state restored after a restart).
+    public var since: TimeInterval?
 
     public init(sessionID: String, configDir: String? = nil, transcriptPath: String? = nil, cwd: String? = nil,
                 phase: AgentPhase = .idle, unread: Bool = false, updatedAt: TimeInterval = 0, projectDir: String? = nil) {
@@ -82,7 +87,8 @@ public struct AgentTracker: Equatable, Sendable {
     /// Notifications meaning "Claude is blocked on you": a permission prompt or a question. Not `idle_prompt`: Claude
     /// Code sends that 60 s after any finished turn, so it would turn every read, finished session into "needs input"
     /// (`Stop` already marks a finished turn unread).
-    public static let notificationTypesNeedingInput: Set<String> = ["permission_prompt", "elicitation_dialog"]
+    public static let notificationTypesNeedingInput: Set<String> = ["permission_prompt", "elicitation_dialog",
+                                                                    "agent_needs_input"]
 
     public private(set) var agents: [String: AgentState] = [:]
     public private(set) var focusedTab: String?
@@ -98,9 +104,12 @@ public struct AgentTracker: Equatable, Sendable {
     // MARK: hooks
 
     /// Applies one hook event for a tab. `configDir` is `$CLAUDE_CONFIG_DIR` from the hook environment
-    /// (nil or "" for the default `~/.claude`). `payload` is the hook JSON from stdin.
+    /// (nil or "" for the default `~/.claude`). `payload` is the hook JSON from stdin. `personsTurn` (for
+    /// `UserPromptSubmit` and `Stop`): whether the prompt, or the turn, is the person's own; one that isn't leaves the
+    /// read state as it was.
     @discardableResult
-    public mutating func apply(tab: String, configDir: String?, projectDir: String? = nil, payload: JSON, at now: Date) -> AgentOutcome {
+    public mutating func apply(tab: String, configDir: String?, projectDir: String? = nil, payload: JSON, at now: Date,
+                               personsTurn: Bool = true) -> AgentOutcome {
         let t = now.timeIntervalSince1970
         guard case .object = payload, let event = payload["hook_event_name"]?.stringValue else { return .ignored }
 
@@ -115,6 +124,13 @@ public struct AgentTracker: Equatable, Sendable {
         switch event {
         case "SessionStart":
             guard let sid, !sid.isEmpty else { return .ignored }
+            // A compaction starts the session anew in the middle of a turn: it keeps working (or waiting) as before.
+            if payload["source"]?.stringValue == "compact", let old, old.sessionID == sid {
+                var s = old
+                s.updatedAt = t
+                fill(&s, payload: payload, envConfigDir: configDir, projectDir: projectDir)
+                return commit(tab, old: old, new: s)
+            }
             // Overwrite: resume keeps the id, fork/clear give a new one.
             var s = AgentState(sessionID: sid, phase: .idle, unread: false, updatedAt: t)
             fill(&s, payload: payload, envConfigDir: configDir, projectDir: projectDir)
@@ -125,10 +141,10 @@ public struct AgentTracker: Equatable, Sendable {
             var s = upsert(old, sid: sid, payload: payload, envConfigDir: configDir, projectDir: projectDir, at: t)
             if event == "UserPromptSubmit" {
                 s.phase = .running
-                s.unread = false
+                if personsTurn { s.unread = false }
             } else {
                 s.phase = .idle
-                s.unread = (tab != focusedTab)
+                s.unread = (tab != focusedTab) && (personsTurn || (old?.sessionID == sid && old?.unread == true))
             }
             return commit(tab, old: old, new: s)
 
@@ -139,6 +155,17 @@ public struct AgentTracker: Equatable, Sendable {
             var s = upsert(old, sid: sid, payload: payload, envConfigDir: configDir, projectDir: projectDir, at: t)
             s.phase = .needsInput
             s.unread = true
+            return commit(tab, old: old, new: s)
+
+        case "PostToolUse":
+            // A tool ran after Claude waited for an answer or a permission (neither sends UserPromptSubmit): it works
+            // again. Only that change: a subagent's tool (agent_id set) may run while the session waits or is done.
+            guard let old, old.phase == .needsInput, let sid, sid == old.sessionID,
+                  payload["agent_id"] == nil else { return .ignored }
+            var s = old
+            s.phase = .running
+            s.unread = false
+            s.updatedAt = t
             return commit(tab, old: old, new: s)
 
         case "SessionEnd":
@@ -172,7 +199,19 @@ public struct AgentTracker: Equatable, Sendable {
         }
     }
 
+    /// `new.since`: kept from `old` while the same session stays in its phase and doesn't turn unread, else `t`.
+    private static func stamp(_ new: inout AgentState, old: AgentState?, at t: TimeInterval) {
+        if let old, old.sessionID == new.sessionID, old.phase == new.phase, !(new.unread && !old.unread) {
+            new.since = old.since
+        } else {
+            new.since = t
+        }
+    }
+
     private mutating func commit(_ tab: String, old: AgentState?, new: AgentState) -> AgentOutcome {
+        var new = new
+        Self.stamp(&new, old: old, at: new.updatedAt)
+        if new.phase != .needsInput { new.waitingFor = nil }
         agents[tab] = new
         if let old, old.sameContent(as: new) { return .unchanged }
         return .changed(old: old, new: new)
@@ -183,6 +222,37 @@ public struct AgentTracker: Equatable, Sendable {
         guard let r = path.range(of: "/projects/", options: .backwards) else { return nil }
         let d = String(path[path.startIndex..<r.lowerBound])
         return d.isEmpty ? nil : d
+    }
+
+    // MARK: session records
+
+    /// Applies Claude Code's own record of the tab's session (`ClaudeSessionRecords`): it corrects the state when a
+    /// hook was missed (a turn stopped with Esc sends no `Stop`; a prompt may be answered with nothing but a keypress).
+    /// Only a record of the session the tab holds, with a status written after the last event the tracker took, counts;
+    /// hooks stay the fast path. Returns the new state when it changed.
+    @discardableResult
+    public mutating func applyRecord(tab: String, _ r: ClaudeSessionRecord) -> AgentState? {
+        guard let old = agents[tab], old.sessionID == r.sessionID, let status = r.status,
+              let at = r.statusUpdatedAt, at > old.updatedAt else { return nil }
+        var s = old
+        s.updatedAt = at
+        switch status {
+        case .waiting:
+            if old.phase != .needsInput { s.unread = (tab != focusedTab) }
+            s.phase = .needsInput
+            s.waitingFor = r.waitingFor
+        case .busy:
+            if old.phase == .needsInput { s.unread = false }
+            s.phase = .running
+        case .idle:
+            // a finished turn the person hasn't seen; a prompt dismissed at the tab leaves the read state alone
+            if old.phase == .running { s.unread = (tab != focusedTab) }
+            s.phase = .idle
+        }
+        if s.phase != .needsInput { s.waitingFor = nil }
+        Self.stamp(&s, old: old, at: at)
+        agents[tab] = s
+        return s.sameContent(as: old) ? nil : s
     }
 
     // MARK: focus and read state
@@ -216,6 +286,7 @@ public struct AgentTracker: Equatable, Sendable {
         guard var s = agents[tab], !s.unread else { return nil }
         s.unread = true
         s.updatedAt = now.timeIntervalSince1970
+        s.since = s.updatedAt
         agents[tab] = s
         return s
     }
@@ -239,6 +310,7 @@ public struct AgentTracker: Equatable, Sendable {
         s.phase = .needsInput
         s.unread = (tab != focusedTab)
         s.updatedAt = now.timeIntervalSince1970
+        s.since = s.updatedAt
         agents[tab] = s
         return s
     }

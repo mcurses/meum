@@ -1,4 +1,5 @@
 import Foundation
+import MeumControl
 import MeumCore
 
 /// Owns the live `AppState`, persists it, and tells the UI about changes.
@@ -31,11 +32,20 @@ final class WorkspaceStore {
             state = AppState()
         }
         state.normalize()
+        Self.materializeFolders(&state)
+    }
+
+    /// A workspace without a folder list gets one from its cwd (state saved before folders existed, and new
+    /// workspaces), with the cwd's git remote as the folder's identity.
+    static func materializeFolders(_ s: inout AppState) {
+        guard s.workspaces.contains(where: { $0.folders == nil }) else { return }
+        s.materializeFolders(home: NSHomeDirectory(), root: { GitRemote.root(at: $0) ?? $0 }) { GitRemote.origin(at: $0) }
     }
 
     func mutate(_ change: Change = .structure(animate: true), save: Bool = true, _ f: (inout AppState) -> Void) {
         let before = state
         f(&state)
+        Self.materializeFolders(&state)
         guard state != before else { return }
         if save {
             saveNow()
@@ -68,6 +78,8 @@ struct TabAgentState: Equatable {
     enum Phase: String { case running, idle, needsInput }
     var phase: Phase
     var unread: Bool
+    /// When it got its phase or turned unread (seconds since 1970); nil when not known.
+    var since: TimeInterval? = nil
 }
 
 struct WorkspaceAgentSummary: Equatable {
@@ -85,6 +97,10 @@ struct WorkspaceAgentSummary: Equatable {
 protocol AgentStateSource: AnyObject {
     func state(forTab tab: UUID) -> TabAgentState?
     func summary(forWorkspace ws: Workspace) -> WorkspaceAgentSummary
+    /// The tab's Claude session transcript, when one is known.
+    func transcriptPath(forTab tab: UUID) -> String?
+    /// The tab's Claude session id and config folder, when known (to find Claude Code's own session record).
+    func claudeSession(forTab tab: UUID) -> (id: String, configDir: String?)?
     /// Called by the source whenever anything it reports changes.
     var onChange: (() -> Void)? { get set }
 }

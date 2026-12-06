@@ -59,7 +59,7 @@ public enum ResumeCommand {
     /// The folder a session was started in, from its transcript: the first `"cwd"` of its first lines (Claude Code
     /// writes it into every entry). For snapshots saved before meum learned `projectDir`.
     public static func transcriptCwd(path: String, maxBytes: Int = 256 * 1024) -> String? {
-        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        guard let h = TranscriptFile.open(path) else { return nil }
         defer { try? h.close() }
         guard let data = try? h.read(upToCount: maxBytes) else { return nil }
         // the cut at maxBytes can split a character: decode line by line and skip what doesn't parse

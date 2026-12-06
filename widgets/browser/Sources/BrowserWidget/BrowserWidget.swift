@@ -45,6 +45,7 @@ final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKUIDeleg
         let safari = Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String
         let version = (safari ?? "26.0").split(separator: ".").prefix(2).joined(separator: ".")
         config.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+        Self.restrictWindows(config.preferences)
         // console errors and uncaught exceptions come back to the widget
         let hook = """
         (function(){
@@ -185,9 +186,15 @@ final class BrowserWidget: NSObject, MeumWidget, WKNavigationDelegate, WKUIDeleg
 
     // MARK: new windows
 
+    /// A page's script opens a window only from a click: with `javaScriptCanOpenWindowsAutomatically` on (macOS's
+    /// default) a script could open tabs in the default browser on a timer, with the user's cookies there.
+    static func restrictWindows(_ preferences: WKPreferences) {
+        preferences.javaScriptCanOpenWindowsAutomatically = false
+    }
+
     /// WebKit asks for a new web view when a link or script targets a new window; without one it drops the request.
-    /// The widget has no windows of its own, so http(s) goes to the default browser (WebKit asks only after a click,
-    /// as `javaScriptCanOpenWindowsAutomatically` is off).
+    /// The widget has no windows of its own, so http(s) goes to the default browser. WebKit asks only for a click
+    /// (`restrictWindows`), either on a link or in a page's own handler (an "Open in new tab" button).
     nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                              for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         MainActor.assumeIsolated {

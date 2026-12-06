@@ -60,9 +60,15 @@ public struct Tab: Codable, Equatable, Sendable, Identifiable {
     public var widget: String?
     /// A widget tab's settings, JSON text the widget owns (MeumKit `configuration`).
     public var widgetConfig: String?
+    /// Shows its Claude session's summary (state, last line, replies) instead of the terminal; the terminal runs on.
+    public var summary: Bool?
+    /// Asleep: its Claude session's process is stopped and the tab shows its summary; waking resumes the session.
+    public var asleep: TabSleep?
+    /// A terminal tab on another machine, over ssh (`RemoteTab.swift`); nil: on this Mac.
+    public var remote: RemoteTab?
 
     public init(id: UUID = UUID(), title: String? = nil, cwd: String? = nil, command: String? = nil,
-                agent: AgentSnapshot? = nil, widget: String? = nil, widgetConfig: String? = nil) {
+                agent: AgentSnapshot? = nil, widget: String? = nil, widgetConfig: String? = nil, remote: RemoteTab? = nil) {
         self.id = id
         self.title = title
         self.cwd = cwd
@@ -70,6 +76,7 @@ public struct Tab: Codable, Equatable, Sendable, Identifiable {
         self.agent = agent
         self.widget = widget
         self.widgetConfig = widgetConfig
+        self.remote = remote
     }
 
     public var isWidget: Bool { widget != nil }
@@ -173,8 +180,8 @@ public struct Workspace: Codable, Equatable, Sendable, Identifiable {
     /// Symbol as `sf:<name>` ("sf:leaf"). nil: the name's first letter. See `WorkspaceIcon`.
     public var icon: String?
     public var pinned: Bool
-    /// Key/value labels any tool can set and read (`meum workspace meta set`), saved with the workspace. Keys are
-    /// namespaced by convention ("board.project"). nil when there are none (and in state saved before they existed).
+    /// Key/value labels tools set until 0.5.7 (`workspace.setMeta`, since removed), saved with the workspace and still
+    /// read back. nil when there are none.
     public var metadata: [String: String]?
     /// Default directory for new tabs.
     public var cwd: String?
@@ -185,6 +192,17 @@ public struct Workspace: Codable, Equatable, Sendable, Identifiable {
     /// Short labels for the workspace's sidebar row (`workspace.setLabels`), saved with it. Separate from the labels
     /// sessions put on their own tabs. nil or empty: none.
     public var labels: [String]?
+    /// The folders it works in, in order, first = home (`Places.swift`). nil: saved before folders existed; see
+    /// `folderList`.
+    public var folders: [ProjectFolder]?
+    /// Where it lives; nil: this machine.
+    public var livesOn: WorkspacePlace?
+    /// Each session gets its own working copy; nil: the default (`usesOwnWorkingCopy`). Only stored for now.
+    public var ownWorkingCopy: Bool?
+    /// The project its folder belongs to, as the group commands last answered (`GroupLink.swift`); nil: none known.
+    public var project: String?
+    /// The person keeps it apart from its project's group on this Mac: its group is its own, never sent or followed.
+    public var groupApart: Bool?
 
     public init(id: UUID = UUID(), name: String, color: String? = nil, icon: String? = nil, pinned: Bool = false,
                 cwd: String? = nil, root: LayoutNode? = nil, focusedCardID: UUID? = nil) {
@@ -208,6 +226,8 @@ public struct AppState: Codable, Equatable, Sendable {
     /// Sidebar groups. Their members (`Workspace.group`) sit next to each other in `workspaces`; a group's place
     /// in the sidebar is its first member's. A group without members is dropped (`normalizeGroups`).
     public var groups: [WorkspaceGroup]
+    /// The person's group changes not yet saved through the set command, oldest first (`GroupLink.swift`).
+    public var groupLinkQueue: [GroupLinkPending]?
 
     public init(workspaces: [Workspace] = [], selectedWorkspaceID: UUID? = nil, groups: [WorkspaceGroup] = []) {
         self.version = AppState.currentVersion
@@ -222,6 +242,7 @@ public struct AppState: Codable, Equatable, Sendable {
         workspaces = try c.decode([Workspace].self, forKey: .workspaces)
         selectedWorkspaceID = try c.decodeIfPresent(UUID.self, forKey: .selectedWorkspaceID)
         groups = try c.decodeIfPresent([WorkspaceGroup].self, forKey: .groups) ?? []   // state from before groups
+        groupLinkQueue = try c.decodeIfPresent([GroupLinkPending].self, forKey: .groupLinkQueue)
     }
 }
 
@@ -231,6 +252,8 @@ public struct WorkspaceGroup: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     /// Folded: the sidebar shows only the group's header.
     public var collapsed: Bool
+    /// The group's id where the group commands keep it (`GroupLink.swift`); nil: meum's own group.
+    public var link: String?
 
     public init(id: UUID = UUID(), name: String, collapsed: Bool = false) {
         self.id = id
@@ -275,4 +298,12 @@ public enum WorkspaceIcon: Equatable, Sendable {
         let first = name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
         return .text(first)
     }
+}
+
+/// A tab put to sleep: since when, and whether its last answer was still unread then (kept, since the stopped
+/// session no longer reports its state).
+public struct TabSleep: Codable, Equatable, Sendable {
+    public var since: String
+    public var unread: Bool?
+    public init(since: String, unread: Bool? = nil) { self.since = since; self.unread = unread }
 }

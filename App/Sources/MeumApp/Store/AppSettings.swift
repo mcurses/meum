@@ -43,6 +43,22 @@ final class AppSettings: ObservableObject {
         commit(next)
     }
 
+    /// Settings ▸ Machines and a confirmed import: the only writers of `machines` (no control API key, so no program
+    /// in a tab can add a host).
+    func setMachines(_ machines: [Machine]) {
+        var next = value
+        next.machines = machines
+        commit(next)
+    }
+
+    /// Settings ▸ Groups: the only writer of `groupCommands` (no control API key, and an import never carries them:
+    /// a program in a tab can't make meum run a command).
+    func setGroupCommands(_ c: GroupCommands?) {
+        var next = value
+        next.groupCommands = c
+        commit(next)
+    }
+
     private func commit(_ next: Settings) {
         guard next != value else { return }
         let old = value

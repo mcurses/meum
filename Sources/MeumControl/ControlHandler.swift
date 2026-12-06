@@ -20,9 +20,9 @@ public struct ClosureHandler: ControlHandler {
 public enum MeumMethod {
     /// `{}` -> `{api, pid, seq, version, methods}`: the API version, meum's pid, the last event seq, the app version (null in a development build) and every method this meum serves. Answered by the server itself.
     public static let ping = "system.ping"
-    /// `{}` -> the whole model: workspaces with their groups, cards, tabs, labels, status entries and agent states.
+    /// `{}` -> the whole model: workspaces with their groups, cards, tabs, labels, status entries and agent states. Each workspace also carries `folders`, `livesOn` and `ownWorkingCopy`, as in `workspace.list`. A tab on another machine carries `machine` `{id, name, kind}` (`kind` `shell` or `attach`; null on this Mac): the person opens such tabs from the workspace's context menu only, and no method opens one or types into one.
     public static let tree = "tree"
-    /// `{}` -> `[{id, name, selected, focusedTabID, focusedCardID, tabCount, cwd, cwds, branch, remotes, color, icon, pinned, group, labels, metadata, status, ports, agents}]`: every workspace in sidebar order; `selected` is the one shown, `focusedTabID` its focused tab (null without one), `labels` the workspace's own chips. Workspaces are named by id or by a unique name everywhere.
+    /// `{}` -> `[{id, name, selected, focusedTabID, focusedCardID, tabCount, cwd, cwds, branch, remotes, color, icon, pinned, group, labels, metadata, status, ports, agents}]`: every workspace in sidebar order; `selected` is the one shown, `focusedTabID` its focused tab (null without one), `labels` the workspace's own chips. Workspaces are named by id or by a unique name everywhere. Also, read-only: `folders` `[{id, name, remote, path, setup, clones}]`, the folders it works in, first the home folder (`id` is the git remote URL, or `name:<name>` without one; `path` this machine's, null when it has none; `clones` `[{machine {id, name}, path, setupRan}]` its clones on other machines); `livesOn` `{where, machine}`, `where` being `thisMachine`, `anotherMachine` or `both` and `machine` `{id, name}` (null on this machine; a machine's host is never shown); `ownWorkingCopy`, whether each session gets its own working copy. The person sets these in meum's window only (the workspace's "Where it lives…", Settings ▸ Machines): no method, CLI command or MCP tool changes machines, hosts, attach commands, setup commands, folder paths or where a workspace lives, or starts a clone.
     public static let workspaceList = "workspace.list"
     /// `{name?, cwd?, color?}` -> `{id}`: a new workspace with one terminal tab.
     public static let workspaceNew = "workspace.new"
@@ -40,10 +40,6 @@ public enum MeumMethod {
     public static let workspaceSetIcon = "workspace.setIcon"
     /// `{id, labels: [string]}`: chips on the workspace's sidebar row (at most 4, 24 characters each; empty clears).
     public static let workspaceSetLabels = "workspace.setLabels"
-    /// `{id, key, value | null}` sets or removes one entry; `{id, metadata: {key: value | null}}` several. Key-value data
-    /// that other tools keep on a workspace and read back from `workspace.list` and `workspace.changed`, such as which
-    /// dashboard a workspace links to (`<tool>.<key>` keys by convention). meum itself does not show it.
-    public static let workspaceSetMeta = "workspace.setMeta"
     /// `{collapsed?}`: collapses or expands the sidebar (without `collapsed`: toggles). -> `{collapsed}`.
     public static let sidebarSetCollapsed = "sidebar.setCollapsed"
     /// `{}` -> `{groups: [{id, name, collapsed, workspaces: [id…]}]}` in sidebar order.
@@ -64,7 +60,7 @@ public enum MeumMethod {
     public static let workspaceMarkRead = "workspace.markRead"
     /// `{id}`: marks the workspace's finished Claude sessions unread again.
     public static let workspaceMarkUnread = "workspace.markUnread"
-    /// `{workspace?, card?, cwd?, command?, split?: "right"|"down", widget?, config?}` -> `{id, workspace, card}`: a terminal tab, in `card` (default the focused card) or in a new card split off it.
+    /// `{workspace?, card?, cwd?, command?, split?: "right"|"down", widget?, config?}` -> `{id, workspace, card}`: a terminal tab, in `card` (default the focused card) or in a new card split off it. Its session (and `command`) starts at once, also in a workspace that is not on screen; there, `tab.paste` answers `unavailable` until the workspace was shown.
     public static let tabNew = "tab.new"
     /// `{tab | claude, activate?}`: shows the tab (and its workspace). `claude` names the tab by the Claude Code session
     /// running in it (its session id, or a unique prefix of 8 or more characters); `activate: true` also brings meum to
@@ -83,8 +79,8 @@ public enum MeumMethod {
     /// `{tab, text, submit?}` -> `{tab, submitted}`: text pasted into a tab's terminal as a paste (bracketed when its
     /// program enabled mode 2004), wherever that tab is; no focus change, no clipboard. `submit: true` presses Return
     /// after the text on the same path, so it can't overtake it (meum before 0.5 ignores it and omits `submitted`).
-    /// Errors: not_found (no such tab), unavailable (a widget tab, or a terminal not attached yet: its workspace was
-    /// not shown since meum started).
+    /// Errors: not_found (no such tab), unavailable (a widget tab, a tab on another machine, or a terminal not attached
+    /// yet: its workspace was not shown since meum started).
     public static let tabPaste = "tab.paste"
     /// `{tab, card?, index?, split?: "left"|"right"|"up"|"down"}`: without `split`, into `card` (default its own) at `index`; with `split`, into a new card on that side of `card`. An emptied card is removed; the target may be in another workspace.
     public static let tabMove = "tab.move"
@@ -146,7 +142,7 @@ public enum MeumMethod {
     /// Everything the app's handler must implement.
     public static let handlerOwned: [String] = [
         tree, workspaceList, workspaceNew, workspaceSelect, workspaceRename, workspaceClose, workspaceReorder,
-        workspaceSetColor, workspaceSetIcon, workspaceSetLabels, workspaceSetMeta, workspacePin, workspaceSetGroup,
+        workspaceSetColor, workspaceSetIcon, workspaceSetLabels, workspacePin, workspaceSetGroup,
         groupList, groupNew, groupRename, groupSetCollapsed, groupUngroup, workspaceMarkRead, workspaceMarkUnread, sidebarSetCollapsed,
         tabNew, tabSelect, tabClose, tabFocused, tabSetLabels, tabPaste, tabMove, splitResize, settingsGet, settingsSet, statusSet, statusClear, notify, agentHook,
         widgetList, widgetReload, widgetEnable, widgetSend, widgetScreenshot,
@@ -158,25 +154,25 @@ public enum MeumMethod {
 public enum MeumEvent {
     /// `{workspace, index}`: a new workspace (the full workspace object, as in `tree`).
     public static let workspaceAdded = "workspace.added"
-    /// `{id, fields…}`: something about a workspace changed (name, colour, order, ports, branch, remotes, …).
+    /// `{id, fields, index?, workspace?, ports?, remotes?, branch?}`: something about a workspace changed; `fields` names what (name, color, icon, metadata, pinned, cwd, index, layout, focus, places, ports, remotes, branch; `places`: its folders, where it lives or its working-copy switch). A change to the workspace itself carries its `index` and the full `workspace` object; a change of ports, remotes or branch carries only that value.
     public static let workspaceChanged = "workspace.changed"
     /// `{id}`.
     public static let workspaceRemoved = "workspace.removed"
-    /// `{id}`: the shown workspace changed.
+    /// `{id, previous}`: the shown workspace changed (`previous` null when none was shown).
     public static let workspaceSelected = "workspace.selected"
-    /// `{tab, workspace, card, …}`: a new tab.
+    /// `{tab, workspace, card}`: a new tab (the full tab object, as in `tree`).
     public static let tabAdded = "tab.added"
-    /// `{id, …}`: a tab's title, directory or session name changed.
+    /// `{id, workspace, card, fields, tab}`: a tab changed; `fields` names what (title, cwd, command, agent, card), `tab` is the full tab object.
     public static let tabChanged = "tab.changed"
     /// `{id, workspace}`.
     public static let tabRemoved = "tab.removed"
-    /// `{id, …}`: a card's selected tab changed.
+    /// `{id, workspace, previous}`: the focused tab changed (`previous` null when there was none).
     public static let tabSelected = "tab.selected"
-    /// `{id, …}`: a tab went to another card or position.
+    /// `{id, workspace, card, index, fromWorkspace, fromCard}`: a tab went to another card or position.
     public static let tabMoved = "tab.moved"
     /// `{tab, labels}`: the labels a session set on its tab.
     public static let tabLabels = "tab.labels"
-    /// `{split, ratio}`.
+    /// `{id, workspace, axis, ratio, previous}`: a split was resized; `id` is the split's, `ratio` its first share, `previous` the share before.
     public static let splitResized = "split.resized"
     /// `{key, value}`: one setting changed (from Settings or `settings.set`).
     public static let settingsChanged = "settings.changed"

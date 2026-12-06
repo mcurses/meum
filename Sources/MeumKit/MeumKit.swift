@@ -110,7 +110,7 @@ public struct MeumWorkspaceInfo: Sendable, Equatable {
     public var remote: String?
     /// Every distinct origin among the workspace's directory and its tabs' directories, `remote` first.
     public var remotes: [String] = []
-    /// The workspace's key/value labels (`meum workspace meta set`), e.g. "board.project".
+    /// The workspace's key/value labels set before 0.5.7 (nothing sets them since; kept for widgets built against them).
     public var metadata: [String: String] = [:]
 
     public init(id: UUID, name: String, cwd: String? = nil, color: String? = nil) {

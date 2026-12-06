@@ -1,6 +1,7 @@
 // The origin remote of the repository a directory belongs to, read from the repository's config file (no git
 // process), with credentials stripped. Widgets and tools use it to match a workspace to a project.
 import Foundation
+import MeumCore
 
 public enum GitRemote {
     /// `remote "origin"`'s url (else the first remote's), nil outside a repository or without remotes.
@@ -8,6 +9,18 @@ public enum GitRemote {
         guard let config = configFile(at: dir, fileManager: fm),
               let text = try? String(contentsOf: config, encoding: .utf8) else { return nil }
         return parse(config: text).map(stripCredentials)
+    }
+
+    /// The folder the repository a directory belongs to starts in (where its `.git` is), nil outside one.
+    public static func root(at dir: String, fileManager fm: FileManager = .default) -> String? {
+        var url = URL(fileURLWithPath: dir).standardizedFileURL
+        for _ in 0..<64 {
+            if fm.fileExists(atPath: url.appendingPathComponent(".git").path) { return url.path }
+            let parent = url.deletingLastPathComponent()
+            if parent.path == url.path { return nil }
+            url = parent
+        }
+        return nil
     }
 
     /// The repository's `config`: `.git/config`, or for a worktree or submodule (`.git` is a file) the config of the
@@ -63,11 +76,6 @@ public enum GitRemote {
         return urls.first(where: { $0.0 == "origin" })?.1 ?? urls.first?.1
     }
 
-    /// `https://user:token@host/x` -> `https://host/x`. scp-like `git@host:x` keeps its user (no secret there).
-    public static func stripCredentials(_ url: String) -> String {
-        guard url.contains("://"), var c = URLComponents(string: url), c.user != nil || c.password != nil else { return url }
-        c.user = nil
-        c.password = nil
-        return c.string ?? url
-    }
+    /// `https://user:token@host/x` -> `https://host/x` (`ProjectFolder.stripCredentials`).
+    public static func stripCredentials(_ url: String) -> String { ProjectFolder.stripCredentials(url) }
 }

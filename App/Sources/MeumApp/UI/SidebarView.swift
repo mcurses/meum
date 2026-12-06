@@ -34,12 +34,55 @@ protocol SidebarHost: AnyObject {
     func sidebarRenameGroup(_ id: UUID, to name: String)
     func sidebarSetGroupCollapsed(_ id: UUID, _ collapsed: Bool)
     func sidebarUngroup(_ id: UUID)
+    /// Keeps a workspace apart from its project's group on this Mac (its group stays its own, never sent), or not.
+    func sidebarSetApart(_ id: UUID, _ apart: Bool)
+
+    // places (the person's own acts: nothing in the control API reaches these)
+    /// "Where it lives…": the workspace's folders, the machine it lives on, the working-copy switch.
+    func sidebarPlaces(_ id: UUID)
+    func sidebarExport(_ id: UUID)
+    func sidebarImport()
+    /// The tabs on other machines a workspace offers (Settings ▸ Machines, and its folders cloned there).
+    func sidebarRemoteChoices(_ id: UUID) -> [SidebarRemoteChoice]
+    /// How many of a workspace's Claude tabs could sleep now, and how many sleep.
+    func sidebarSleepCounts(_ id: UUID) -> (sleepable: Int, asleep: Int)
+    func sidebarSleep(_ id: UUID)
+    func sidebarWake(_ id: UUID)
+    /// Opens a tab on another machine in the workspace; it connects at once.
+    func sidebarOpenRemote(_ id: UUID, _ tab: RemoteTab, title: String)
+    /// Asks for the session name, then opens an attach tab.
+    func sidebarAttachRemote(_ id: UUID, _ tab: RemoteTab)
+}
+
+/// One machine's entries in a workspace's context menu.
+struct SidebarRemoteChoice {
+    var machine: String
+    /// "New Tab on <machine>": a shell in each folder cloned there, then the home folder.
+    var shells: [(title: String, tab: RemoteTab)]
+    /// "Attach to Session on <machine>…"; nil: the machine has no attach command.
+    var attach: RemoteTab?
+}
+
+/// A menu item's payload for the remote entries.
+private final class RemoteMenuPayload: NSObject {
+    let workspace: UUID
+    let tab: RemoteTab
+    let title: String
+    init(_ workspace: UUID, _ tab: RemoteTab, _ title: String) {
+        self.workspace = workspace
+        self.tab = tab
+        self.title = title
+    }
 }
 
 struct SidebarGroup: Equatable {
     var id: UUID
     var name: String
     var collapsed: Bool
+    /// Kept through the group commands (Settings ▸ Groups).
+    var linked: Bool = false
+    /// Why its last change couldn't be saved there (first line); shown on the header until one succeeds.
+    var problem: String? = nil
 }
 
 struct SidebarItem: Equatable {
@@ -63,6 +106,12 @@ struct SidebarItem: Equatable {
     var group: UUID? = nil
     /// The workspace's own labels (`workspace.setLabels`), not its sessions'.
     var labels: [String] = []
+    /// Its folder belongs to a project the group commands know (Settings ▸ Groups): its group follows the project's.
+    var linkedProject: Bool = false
+    /// The person keeps it apart from its project's group on this Mac.
+    var apart: Bool = false
+    /// Why taking it out of its group couldn't be saved (first line).
+    var groupProblem: String? = nil
 }
 
 /// What a row shows besides the name: the `sidebarShow…` settings.
@@ -262,6 +311,7 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
 
     private func groupTip(_ g: SidebarGroup) -> String {
         "\(g.name) (\(memberIndices(g.id).count)) — click to \(g.collapsed ? "expand" : "collapse")"
+            + (g.problem.map { "\nNot saved: " + $0 } ?? "")
     }
 
     // MARK: Geometry
@@ -414,6 +464,15 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         let cw = count.size(withAttributes: countAttrs).width
         count.draw(at: NSPoint(x: right - cw, y: r.midY - 7), withAttributes: countAttrs)
         right -= cw + 8
+        if let problem = g.problem {
+            let mark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                                                       .foregroundColor: NSColor.systemOrange]
+            let s = "!" as NSString
+            let w = s.size(withAttributes: mark).width
+            s.draw(at: NSPoint(x: right - w, y: r.midY - 8), withAttributes: mark)
+            tipRects.append((NSRect(x: right - w - 3, y: r.midY - 8, width: w + 6, height: 16), "Not saved: " + problem))
+            right -= w + 8
+        }
         if g.collapsed, display.agentDots {
             var sum = WorkspaceAgentSummary()
             for m in members {
@@ -548,6 +607,25 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
             right -= w + 4
             LabelChip.draw(l, x: right, midY: midY, strong: item.selected)
             tipRects.append((NSRect(x: right, y: midY - 7, width: w, height: 14), AgentLegend.workspaceLabel))
+        }
+        if let p = item.groupProblem {
+            let mark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                                                       .foregroundColor: NSColor.systemOrange]
+            let s = "!" as NSString
+            let w = s.size(withAttributes: mark).width
+            s.draw(at: NSPoint(x: right - w, y: midY - 8), withAttributes: mark)
+            tipRects.append((NSRect(x: right - w - 3, y: midY - 8, width: w + 6, height: 16), "Not saved: " + p))
+            right -= w + 8
+        }
+        if item.apart {
+            let mark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium),
+                                                       .foregroundColor: NSColor(white: 1, alpha: 0.4)]
+            let s = "⊘" as NSString
+            let w = s.size(withAttributes: mark).width
+            s.draw(at: NSPoint(x: right - w, y: midY - 7), withAttributes: mark)
+            tipRects.append((NSRect(x: right - w, y: midY - 7, width: w, height: 14),
+                             "Kept apart from its project's group on this Mac"))
+            right -= w + 6
         }
         if display.pin, item.pinned {
             let pin: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9),
@@ -903,6 +981,22 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         m.addItem(withTitle: "Icon…", action: #selector(menuIcon(_:)), keyEquivalent: "").representedObject = item.id
         m.addItem(withTitle: item.pinned ? "Unpin" : "Pin", action: #selector(menuPin(_:)), keyEquivalent: "")
             .representedObject = item.id
+        m.addItem(.separator())
+        m.addItem(withTitle: "Where it lives…", action: #selector(menuPlaces(_:)), keyEquivalent: "").representedObject = item.id
+        m.addItem(withTitle: "Export…", action: #selector(menuExport(_:)), keyEquivalent: "").representedObject = item.id
+        m.addItem(withTitle: "Import Workspaces…", action: #selector(menuImport(_:)), keyEquivalent: "")
+        addRemoteItems(to: m, workspace: item.id)
+        if let counts = host?.sidebarSleepCounts(item.id), counts.sleepable + counts.asleep > 0 {
+            m.addItem(.separator())
+            if counts.sleepable > 0 {
+                m.addItem(withTitle: "Put Claude Tabs to Sleep (\(counts.sleepable))", action: #selector(menuSleep(_:)), keyEquivalent: "")
+                    .representedObject = item.id
+            }
+            if counts.asleep > 0 {
+                m.addItem(withTitle: "Wake Sleeping Tabs (\(counts.asleep))", action: #selector(menuWake(_:)), keyEquivalent: "")
+                    .representedObject = item.id
+            }
+        }
 
         // groups: for the whole selection when the clicked row is part of it
         let targets = isSelected(item.id) ? selectedIDs : [item.id]
@@ -926,6 +1020,13 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         if theirGroups.contains(where: { $0 != nil }) {
             m.addItem(withTitle: "Remove from Group", action: #selector(menuRemoveFromGroup(_:)), keyEquivalent: "")
                 .representedObject = targets
+        }
+        if item.linkedProject {
+            let mi = m.addItem(withTitle: "Keep Apart from Its Project's Group", action: #selector(menuApart(_:)), keyEquivalent: "")
+            mi.representedObject = item.id
+            mi.state = item.apart ? .on : .off
+            mi.toolTip = item.apart ? "Its group here is its own; turning this off puts it back with its project at the next read."
+                : "Its project's other workspaces move together; this one stays where you put it, on this Mac only."
         }
         m.addItem(.separator())
         m.addItem(withTitle: "Close Workspace", action: #selector(menuClose(_:)), keyEquivalent: "")
@@ -966,6 +1067,54 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         }
     }
 
+    @objc private func menuPlaces(_ s: NSMenuItem) {
+        if let id = s.representedObject as? UUID { host?.sidebarPlaces(id) }
+    }
+    @objc private func menuExport(_ s: NSMenuItem) {
+        if let id = s.representedObject as? UUID { host?.sidebarExport(id) }
+    }
+    @objc private func menuImport(_ s: NSMenuItem) { host?.sidebarImport() }
+    @objc private func menuSleep(_ s: NSMenuItem) { if let id = s.representedObject as? UUID { host?.sidebarSleep(id) } }
+    @objc private func menuWake(_ s: NSMenuItem) { if let id = s.representedObject as? UUID { host?.sidebarWake(id) } }
+
+    /// "New Tab on <machine>" (a submenu: each folder cloned there, then the home folder) and "Attach to Session on
+    /// <machine>…", for each machine in Settings ▸ Machines.
+    private func addRemoteItems(to m: NSMenu, workspace id: UUID) {
+        let choices = host?.sidebarRemoteChoices(id) ?? []
+        guard !choices.isEmpty else { return }
+        m.addItem(.separator())
+        for c in choices {
+            let sub = NSMenu()
+            for (title, tab) in c.shells {
+                let mi = NSMenuItem(title: title, action: #selector(menuOpenRemote(_:)), keyEquivalent: "")
+                mi.representedObject = RemoteMenuPayload(id, tab, c.machine)
+                mi.target = self
+                sub.addItem(mi)
+            }
+            let nt = NSMenuItem(title: "New Tab on \(c.machine)", action: nil, keyEquivalent: "")
+            nt.submenu = sub
+            m.addItem(nt)
+            if let a = c.attach {
+                let mi = NSMenuItem(title: "Attach to Session on \(c.machine)…", action: #selector(menuAttachRemote(_:)), keyEquivalent: "")
+                mi.representedObject = RemoteMenuPayload(id, a, c.machine)
+                m.addItem(mi)
+            } else {
+                let mi = NSMenuItem(title: "Attach to Session on \(c.machine)…", action: nil, keyEquivalent: "")
+                mi.toolTip = "Set an attach command for \(c.machine) in Settings ▸ Machines first."
+                mi.isEnabled = false
+                m.addItem(mi)
+            }
+        }
+    }
+    @objc private func menuOpenRemote(_ s: NSMenuItem) {
+        guard let p = s.representedObject as? RemoteMenuPayload else { return }
+        host?.sidebarOpenRemote(p.workspace, p.tab, title: p.title)
+    }
+    @objc private func menuAttachRemote(_ s: NSMenuItem) {
+        guard let p = s.representedObject as? RemoteMenuPayload else { return }
+        host?.sidebarAttachRemote(p.workspace, p.tab)
+    }
+
     private var iconPopover: NSPopover?
     @objc private func menuIcon(_ s: NSMenuItem) {
         guard let id = s.representedObject as? UUID else { return }
@@ -991,6 +1140,12 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
     }
 
     @objc private func menuRename(_ s: NSMenuItem) { if let id = s.representedObject as? UUID { beginRename(id) } }
+    @objc private func menuApart(_ s: NSMenuItem) {
+        guard let id = s.representedObject as? UUID, let it = items.first(where: { $0.id == id }) else { return }
+        host?.sidebarSetApart(id, !it.apart)
+        host?.sidebarDidEndInteraction()
+    }
+
     @objc private func menuPin(_ s: NSMenuItem) {
         guard let id = s.representedObject as? UUID, let it = items.first(where: { $0.id == id }) else { return }
         host?.sidebarSetPinned(id, !it.pinned)

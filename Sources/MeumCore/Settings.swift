@@ -54,7 +54,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var statusLinkSchemes: [String] = []
     /// Folders a `meum://open?path=…` link from another app may open files from (in their default app), and the
     /// suffixes it may open. The user's trust decision: set only in Settings, never over the socket.
-    /// (Named boardOpen… until 0.5.7; settings saved under the old names are read, see `init(from:)`.)
+    /// (Named boardOpen… until 0.5.6; settings saved under the old names are read, see `init(from:)`.)
     public var linkOpenFolders: [String] = []
     public var linkOpenSuffixes: [String] = ["md", "txt", "pdf"]
     /// Height of the widget card under the sidebar, unless `widgetHeightAuto`.
@@ -132,6 +132,12 @@ public struct Settings: Codable, Equatable, Sendable {
     public var setupOffered: Bool = false
     /// Keyboard shortcut overrides: action id (`Shortcuts.actions`) -> "cmd+shift+r", or "" for none.
     public var shortcuts: [String: String] = [:]
+    /// Other machines a workspace can live on (Settings ▸ Machines). Not a control API key: set only in meum's
+    /// window, and the hosts are never shown over the socket (`Places.swift`).
+    public var machines: [Machine] = []
+    /// The commands that keep sidebar groups somewhere else (Settings ▸ Groups; `GroupLink.swift`). Not a control
+    /// API key: set only in meum's window, never by an import.
+    public var groupCommands: GroupCommands?
 
     public init() {}
 
@@ -152,7 +158,7 @@ public struct Settings: Codable, Equatable, Sendable {
         sidebarShowPin = v(.sidebarShowPin, d.sidebarShowPin)
         sidebarShowIcons = v(.sidebarShowIcons, d.sidebarShowIcons)
         statusLinkSchemes = v(.statusLinkSchemes, d.statusLinkSchemes)
-        // renamed after 0.5.7 (boardOpen… -> linkOpen…): a settings file of an older meum keeps its folders
+        // renamed in 0.5.7 (boardOpen… -> linkOpen…): a settings file of an older meum keeps its folders
         let legacy = try? decoder.container(keyedBy: LegacyKey.self)
         func old<T: Decodable>(_ name: String) -> T? { (try? legacy?.decodeIfPresent(T.self, forKey: LegacyKey(name))) ?? nil }
         linkOpenFolders = (try? c.decodeIfPresent([String].self, forKey: .linkOpenFolders)) ?? nil
@@ -187,6 +193,8 @@ public struct Settings: Codable, Equatable, Sendable {
         checkUpdates = v(.checkUpdates, d.checkUpdates)
         showStartHint = v(.showStartHint, d.showStartHint)
         setupOffered = v(.setupOffered, d.setupOffered)
+        machines = v(.machines, d.machines)
+        groupCommands = (try? c.decodeIfPresent(GroupCommands.self, forKey: .groupCommands)) ?? nil
     }
 }
 

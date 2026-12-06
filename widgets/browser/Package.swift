@@ -12,5 +12,6 @@ let package = Package(
     targets: [
         .target(name: "BrowserWidget", dependencies: [.product(name: "MeumKit", package: "meum")],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "BrowserWidgetTests", dependencies: ["BrowserWidget"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

@@ -11,6 +11,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     weak var widgets: WidgetManager?
     var checkForUpdates: (() -> Void)?
     var updates: UpdateCenter?
+    /// The workspaces that live on a machine (Settings ▸ Machines refuses to remove one in use).
+    var workspacesOn: (UUID) -> [String] = { _ in [] }
+    /// Settings ▸ Groups shows how the group commands last went.
+    var groupLink: GroupLinkRunner?
     /// The section the window scrolls to when it opens (Help ▸ Keyboard Shortcuts…, Terminal ▸ Add Widget ▸ Get Widgets…).
     let nav = ScrollTarget()
     private var window: NSWindow?
@@ -19,10 +23,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.settings = settings
     }
 
-    func show() {
+    /// Opens the window. `takeKeyboard: false` (a link from another app) puts it in front without making meum the
+    /// active app, so the user's keystrokes stay where they were.
+    func show(takeKeyboard: Bool = true) {
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(model: settings, widgets: widgets, checkForUpdates: checkForUpdates,
-                                                                  updates: updates ?? UpdateCenter { nil }, nav: nav))
+                                                                  updates: updates ?? UpdateCenter { nil }, nav: nav,
+                                                                  workspacesOn: { [weak self] in self?.workspacesOn($0) ?? [] },
+                                                                  groupLink: groupLink))
             let w = NSWindow(contentViewController: host)
             w.title = "\(Product.name) Settings"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -33,13 +41,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.setFrameAutosaveName("SettingsWindow")
             window = w
         }
+        guard takeKeyboard || NSApp.isActive else {
+            window?.orderFrontRegardless()
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
     /// Opens the window scrolled to a section: "widgets", "shortcuts", "hooks".
-    func show(section: String) {
-        show()
+    func show(section: String, takeKeyboard: Bool = true) {
+        show(takeKeyboard: takeKeyboard)
         nav.target = section
     }
 
@@ -59,6 +71,8 @@ struct SettingsView: View {
     var checkForUpdates: (() -> Void)?
     @ObservedObject var updates: UpdateCenter
     @ObservedObject var nav: ScrollTarget
+    var workspacesOn: (UUID) -> [String] = { _ in [] }
+    var groupLink: GroupLinkRunner?
     @State private var configPath = ""
     /// The bundled Ghostty colour themes (read once).
     private let themes = GhosttyApp.shared.themeNames
@@ -110,7 +124,7 @@ struct SettingsView: View {
                 }
                 Toggle("Shortcut hints (⌘1…⌘9)", isOn: plainBool("sidebarShowShortcuts") { $0.sidebarShowShortcuts })
                 Toggle("Pin on pinned workspaces", isOn: plainBool("sidebarShowPin") { $0.sidebarShowPin })
-                Text("Status entries come from `meum status set`, metadata from `meum workspace meta`, the label chips from `meum workspace labels`. Folder and branch follow the focused tab. A port opens localhost in the browser.")
+                Text("Status entries come from `meum status set`, the label chips from `meum workspace labels`. Folder and branch follow the focused tab. A port opens localhost in the browser.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(s.statusLinkSchemes, id: \.self) { scheme in
                     HStack {
@@ -141,6 +155,8 @@ struct SettingsView: View {
                 Text("A meum://open?path=… link from any app opens a file in its default app only if it lies in one of these folders and has one of these suffixes. Anything else is refused.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            MachinesSection(model: model, workspacesOn: workspacesOn).id("machines")
+            if let groupLink { GroupsSection(model: model, runner: groupLink).id("groups") }
             WidgetsSection(model: model, widgets: widgets, updates: updates, set: set).id("widgets")
             Section("Background") {
                 Picker("Material", selection: Binding(get: { s.background }, set: { set("background", .string($0.rawValue)) })) {
@@ -268,7 +284,7 @@ struct SettingsView: View {
                         Text(line).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                     }
                 }
-                Text("These hooks let meum see your Claude Code sessions: the coloured dots, \"waiting for you\" notifications, the session's name on its tab, and resume after a reboot. Installing adds meum's entries to each settings.json (after a backup) and leaves your other hooks alone.")
+                Text("These hooks let meum see your Claude Code sessions: the coloured dots, \"waiting for you\" notifications, the session's name on its tab, and resume after a reboot. Installing adds meum's entries to each settings.json (after a backup) and leaves your other hooks alone. meum finds ~/.claude and ~/.claude-*; for a config folder elsewhere (CLAUDE_CONFIG_DIR), run meum hooks install --config-dir <folder>.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(hooksInstalled == true ? "Reinstall" : "Install") { installHooks() }

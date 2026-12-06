@@ -39,4 +39,29 @@ final class ClaudeSessionRecordsTests: XCTestCase {
         XCTAssertEqual(ClaudeSessionRecords.name(sessionID: "ddd", configDir: nil, home: home), "x-2b")
         XCTAssertEqual(ClaudeSessionRecords.name(sessionID: "ddd", configDir: "", home: home), "x-2b")
     }
+
+    func testReadsStatusWithEveryFieldOptional() throws {
+        try write("1.json", ["sessionId": "w", "status": "waiting", "waitingFor": "permission prompt\nrm -rf /",
+                             "statusUpdatedAt": 1_800_000_000_000])
+        try write("2.json", ["sessionId": "b", "status": "busy"])
+        try write("3.json", ["sessionId": "s", "status": "shell", "waitingFor": "x", "updatedAt": 5000])
+        try write("4.json", ["status": "idle"])
+        try "{not json".write(toFile: dir + "/sessions/5.json", atomically: true, encoding: .utf8)
+        let all = ClaudeSessionRecords.all(configDir: dir)
+        XCTAssertEqual(Set(all.keys), ["w", "b", "s"])
+        XCTAssertEqual(all["w"], ClaudeSessionRecord(sessionID: "w", status: .waiting, waitingFor: "permission prompt",
+                                                     statusUpdatedAt: 1_800_000_000))
+        XCTAssertEqual(all["b"]?.status, .busy)
+        XCTAssertNil(all["b"]?.statusUpdatedAt)
+        XCTAssertNil(all["s"]?.status, "an unknown status is no status")
+        XCTAssertNil(all["s"]?.waitingFor, "waitingFor only while waiting")
+        XCTAssertEqual(all["s"]?.statusUpdatedAt, 5)
+        XCTAssertEqual(ClaudeSessionRecords.record(sessionID: "b", configDir: dir)?.status, .busy)
+    }
+
+    func testTheNewerOfTwoRecordsForOneSessionWins() throws {
+        try write("1.json", ["sessionId": "a", "status": "busy", "statusUpdatedAt": 2000])
+        try write("2.json", ["sessionId": "a", "status": "idle", "statusUpdatedAt": 3000])
+        XCTAssertEqual(ClaudeSessionRecords.all(configDir: dir)["a"]?.status, .idle)
+    }
 }

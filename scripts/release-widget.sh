@@ -12,7 +12,7 @@
 #   scripts/release-widget.sh <package dir> <product> <id> <name> <scope> <version> "<description>" [--publish]
 #   scripts/release-widget.sh --folder <dir.meumwidget> <version> "<description>" [--publish]
 #     (the folder's manifest.json gives id, displayName, scope; its "helper" is kept)
-# Env: MEUM_WIDGETS_REPO (default ~/code/meum-widgets), MEUM_WIDGETS_GH (default mcurses/meum-widgets),
+# Env: MEUM_WIDGETS_REPO (a clone of mcurses/meum-widgets, needed for --publish; default ~/code/meum-widgets), MEUM_WIDGETS_GH (default mcurses/meum-widgets),
 #      MEUM_RELEASE_IDENTITY (default: the Developer ID Application in the keychain),
 #      MEUM_MIN_MEUM (the catalog's minMeum; default widgets/MINIMUM_MEUM, the release whose MeumKit last grew)
 set -eu
@@ -80,7 +80,7 @@ TAG="$ID-v$VERSION"
 if [ "$PUBLISH" = "--publish" ]; then
   URL="https://github.com/$GH/releases/download/$TAG/$FOLDER_NAME.zip"
   CATALOG="$REPO/catalog.json"
-  [ -d "$REPO/.git" ] || { echo "release-widget: no clone at $REPO" >&2; exit 1; }
+  [ -d "$REPO/.git" ] || { echo "release-widget: no clone of the widget library at $REPO: clone $GH there (gh repo clone $GH \"$REPO\") or set MEUM_WIDGETS_REPO to yours" >&2; exit 1; }
   git -C "$REPO" pull --ff-only -q
 else
   URL="file://$ZIP"

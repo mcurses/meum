@@ -33,6 +33,10 @@ final class ZmxSessions {
     let prefix: String
     /// Builds resume commands for tabs whose session is gone. The integration step replaces the stub.
     var resume: ResumeProvider
+    /// The local script a remote tab's new session runs (`RemoteCommand.tabScript`): ssh to its machine, and an offer
+    /// to connect again when it stops. Set by the window controller, which knows the machines and which tabs the
+    /// person just opened.
+    var remoteScript: ((Tab) -> String)?
 
     init(binary: String, prefix: String, resume: ResumeProvider = NoResumeProvider()) {
         self.binary = binary
@@ -118,7 +122,9 @@ final class ZmxSessions {
         if live.contains(n) { return (attach, false) }
         var startup: String?
         var resumed = false
-        if let agent = tab.agent, let start = resume.resumeCommand(for: agent, tab: tab) {
+        if let remote = remoteStartup(for: tab) {
+            startup = remote
+        } else if let agent = tab.agent, let start = resume.resumeCommand(for: agent, tab: tab) {
             startup = start.command
             resumed = start.startsAgent
         } else if let cmd = tab.command, !cmd.isEmpty {
@@ -132,6 +138,14 @@ final class ZmxSessions {
         return ("\(attach) \(Self.quote(shell)) -ilc \(Self.quote(script))", resumed)
     }
 
+    /// A remote tab's startup: its script in `sh`, run from the interactive login shell so the rc files' environment
+    /// (an ssh agent socket, PATH) applies. `exec` means the tab ends when the script does.
+    private func remoteStartup(for tab: Tab) -> String? {
+        guard tab.remote != nil else { return nil }
+        let script = remoteScript?(tab) ?? RemoteCommand.tabRefusalScript("meum could not build this tab's connection.")
+        return "exec /bin/sh -c \(Self.quote(script))"
+    }
+
     /// `zmx run` arguments that start a tab's saved Claude session in a new detached zmx session, the way the tab
     /// itself would start it (an interactive login shell, then a plain shell). nil when there is nothing to resume.
     /// `exec` replaces the bash that `zmx run` types into, so its completion marker never runs.
@@ -141,8 +155,20 @@ final class ZmxSessions {
         return ["run", name(for: tab.id), "-d", "exec", shell, "-ilc", "\(start.command); exec \(Self.quote(shell)) -l"]
     }
 
+    /// `zmx run` arguments that start a new terminal tab's session detached, as its surface would (its command in an
+    /// interactive login shell, then a plain shell; without one, a login shell): for a tab opened in a workspace
+    /// that is not on screen, which gets no surface until it is shown.
+    func detachedStart(for tab: Tab) -> [String] {
+        let shell = ProcessEnvironment.shell
+        if let remote = remoteStartup(for: tab) { return ["run", name(for: tab.id), "-d", "exec", shell, "-ilc", remote] }
+        guard let cmd = tab.command, !cmd.isEmpty else { return ["run", name(for: tab.id), "-d", "exec", shell, "-l"] }
+        return ["run", name(for: tab.id), "-d", "exec", shell, "-ilc", "\(cmd); exec \(Self.quote(shell)) -l"]
+    }
+
     /// Runs zmx with extra environment and a working directory, waiting for it (`zmx run -d` returns at once).
-    func run(_ args: [String], env: [String: String], cwd: String) {
+    /// False (and one log line) when zmx could not be started or exited with a failure.
+    @discardableResult
+    func run(_ args: [String], env: [String: String], cwd: String) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: binary.contains("/") ? binary : "/usr/bin/env")
         p.arguments = binary.contains("/") ? args : [binary] + args
@@ -151,8 +177,13 @@ final class ZmxSessions {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { Log.error("zmx \(args.prefix(2).joined(separator: " ")): \(error)"); return }
+        do { try p.run() } catch { Log.error("zmx \(args.prefix(2).joined(separator: " ")): \(error)"); return false }
         p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            Log.error("zmx \(args.prefix(2).joined(separator: " ")): exited with \(p.terminationStatus)")
+            return false
+        }
+        return true
     }
 
     static func quote(_ s: String) -> String { GhosttyCallbacks.shellEscape(s) }

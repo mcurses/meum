@@ -83,6 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setup.onUninstallHelp = { [weak self] in self?.help.show(.uninstall) }
         WidgetSlotCardView.onGetWidgets = { [weak self] in self?.settingsWindow.show(section: "widgets") }
         SettingsJSON.themeNames = { GhosttyApp.shared.themeNames }
+        Self.publishMachineNames(s.machines)
+        let places = PlacesController(store: store, settings: settings) { [weak self] in self?.controller.window }
+        places.openSettings = { [weak self] in self?.settingsWindow.show(section: $0) }
+        controller.places = places
+        settingsWindow.groupLink = controller.groupLink
+        settingsWindow.workspacesOn = { [weak self] m in self?.store.state.workspaces(on: m).map(\.name) ?? [] }
         control.onOpenSettings = { [weak self] in self?.settingsWindow.show(section: $0) }
         updates = UpdateCenter { [weak self] in self?.control.installer }
         updates.onChange = { [weak self] n in self?.menu.setUpdateCount(n) }
@@ -184,8 +190,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Every settings change, from the API or the settings window: apply it live and publish it.
+    /// The API shows machines by id and name (never host): a snapshot, so the lookup is safe from any thread.
+    private static func publishMachineNames(_ machines: [Machine]) {
+        let names = Dictionary(machines.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        ModelJSON.machineName = { names[$0] }
+    }
+
     private func settingsChanged(old: Settings, new: Settings, keys: [String]) {
         controller.applySettings(new, old: old)
+        if old.machines != new.machines { Self.publishMachineNames(new.machines) }
         if old.widgetOrder != new.widgetOrder { widgets?.reorder() }
         widgets?.hostStateChanged()
         if old.shortcuts != new.shortcuts { menu?.applyShortcuts(new) }
@@ -245,7 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             guard !controller.background else { return }
-            if pane.isEmpty { settingsWindow.show() } else { settingsWindow.show(section: pane) }
+            // in front, but the keyboard stays with the app the link came from (as for every link from elsewhere)
+            if pane.isEmpty { settingsWindow.show(takeKeyboard: false) } else { settingsWindow.show(section: pane, takeKeyboard: false) }
             return
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -277,6 +291,8 @@ final class NoAgentState: AgentStateSource {
     var onChange: (() -> Void)?
     func state(forTab tab: UUID) -> TabAgentState? { nil }
     func summary(forWorkspace ws: Workspace) -> WorkspaceAgentSummary { WorkspaceAgentSummary() }
+    func transcriptPath(forTab tab: UUID) -> String? { nil }
+    func claudeSession(forTab tab: UUID) -> (id: String, configDir: String?)? { nil }
 }
 
 MainActor.assumeIsolated {

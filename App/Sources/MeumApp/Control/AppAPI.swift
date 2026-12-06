@@ -177,27 +177,6 @@ final class AppAPI {
             store.mutate(.cosmetic) { $0.setIcon(ws.id, icon) }
             return ["id": .string(ws.id.uuidString), "icon": icon.map { .string($0) } ?? .null]
 
-        case MeumMethod.workspaceSetMeta:
-            let ws = try workspace(p)
-            var changes: [String: String?] = [:]
-            if let o = p["metadata"]?.objectValue {
-                for (k, v) in o { changes[k] = v.isNull ? .some(nil) : .some(v.stringValue ?? v.compactString) }
-            } else {
-                guard let k = nonEmpty(p["key"]?.stringValue) else { throw ControlError.invalidParams("needs 'key' (and 'value', null removes) or 'metadata'") }
-                let v = p["value"]
-                changes[k] = (v == nil || v!.isNull) ? .some(nil) : .some(v!.stringValue ?? v!.compactString)
-            }
-            for k in changes.keys where k.isEmpty || k.count > 128 { throw ControlError.invalidParams("bad key '\(k)'") }
-            store.mutate(.cosmetic) { s in
-                _ = s.updateWorkspace(ws.id) { w in
-                    var m = w.metadata ?? [:]
-                    for (k, v) in changes { m[k] = v }
-                    w.metadata = m.isEmpty ? nil : m
-                }
-            }
-            let now = state.workspace(ws.id)?.metadata ?? [:]
-            return ["id": .string(ws.id.uuidString), "metadata": .object(now.mapValues { .string($0) })]
-
         case MeumMethod.groupList:
             return ["groups": ModelJSON.groups(state)]
 
@@ -317,6 +296,8 @@ final class AppAPI {
             let (_, tab) = try self.tab(p)
             guard let text = p["text"]?.stringValue else { throw ControlError.invalidParams("needs 'text'") }
             if tab.isWidget { throw ControlError.unavailable("tab \(tab.id.uuidString) is a widget tab, not a terminal") }
+            // a tab on another machine runs nothing there without the person's own keys: no typing in, no Return
+            if tab.remote != nil { throw ControlError.unavailable("tab \(tab.id.uuidString) is on another machine: meum types nothing into it") }
             guard let surface = controller.surface(forTab: tab.id) else {
                 throw ControlError.unavailable("tab \(tab.id.uuidString) has no attached terminal yet (its workspace was not shown since meum started)")
             }
@@ -404,7 +385,7 @@ final class AppAPI {
             if e.clear(key) {
                 controller.workspaceExtras[ws.id] = e
                 control.bus.publish("status.changed", ["workspace": .string(ws.id.uuidString), "key": .string(key),
-                                                       "value": .null, "color": .null])
+                                                       "value": .null, "color": .null, "url": .null])
             }
             return .null
 
@@ -470,6 +451,8 @@ final class AppAPI {
         default:
             throw ControlError.invalidParams("'split' must be \"right\" or \"down\"")
         }
+        // a workspace not on screen has no surfaces: its new tab's command would wait until it is shown
+        if placed != nil { controller.startIfHidden(tab: tab.id) }
         return ["id": .string(tab.id.uuidString), "workspace": .string(ws.id.uuidString),
                 "card": placed.map { .string($0.uuidString) } ?? .null]
     }

@@ -37,17 +37,38 @@ final class ClaudeSessionLookupTests: XCTestCase {
 }
 
 final class NextWaitingTests: XCTestCase {
-    func testWaitingFirstThenUnreadInSidebarOrderAfterTheCurrentTab() {
-        let t = (0..<5).map { _ in UUID() }
-        // waiting beats unread, even when the unread one comes first
-        XCTAssertEqual(NextWaiting.pick(order: t, current: t[0], waiting: [t[3]], unread: [t[1]]), t[3])
-        // wraps around past the end
-        XCTAssertEqual(NextWaiting.pick(order: t, current: t[3], waiting: [t[1], t[3]], unread: []), t[1])
-        // the current tab comes last: another waiting one first
-        XCTAssertEqual(NextWaiting.pick(order: t, current: t[2], waiting: [t[2], t[4]], unread: []), t[4])
+    let t = (0..<6).map { _ in UUID() }
+    func e(_ i: Int, waiting: Bool = true, _ since: TimeInterval?) -> NextWaiting.Entry {
+        .init(id: t[i], waiting: waiting, since: since, order: i)
+    }
+
+    func testTheNewestWaitFirstThenBackInTime() {
+        let entries = [e(0, waiting: false, 50), e(1, 10), e(2, 30), e(3, 30), e(4, nil)]
+        // waiting before unread even when newer; newest first; a tie goes by sidebar order; unknown time is oldest
+        var current = t[5], last: NextWaiting.Entry? = nil
+        var walk: [UUID] = []
+        for _ in 0..<6 {
+            let next = NextWaiting.pick(entries: entries, current: current, last: last)!
+            walk.append(next); current = next; last = entries.first { $0.id == next }
+        }
+        XCTAssertEqual(walk, [t[2], t[3], t[1], t[4], t[0], t[2]], "wraps to the newest at the end")
+    }
+
+    func testOnATabItDidntGoToItStartsAtTheNewestAgain() {
+        let entries = [e(1, 10), e(2, 30)]
+        XCTAssertEqual(NextWaiting.pick(entries: entries, current: t[1], last: nil), t[2])
+        XCTAssertEqual(NextWaiting.pick(entries: entries, current: t[1], last: e(2, 30)), t[2], "went elsewhere since")
+        // the newest is the current tab: the next one
+        XCTAssertEqual(NextWaiting.pick(entries: entries, current: t[2], last: nil), t[1])
         // only the current one waits: it is the answer
-        XCTAssertEqual(NextWaiting.pick(order: t, current: t[2], waiting: [t[2]], unread: []), t[2])
-        XCTAssertEqual(NextWaiting.pick(order: t, current: nil, waiting: [], unread: [t[4]]), t[4])
-        XCTAssertNil(NextWaiting.pick(order: t, current: t[0], waiting: [], unread: []))
+        XCTAssertEqual(NextWaiting.pick(entries: [e(2, 30)], current: t[2], last: e(2, 30)), t[2])
+        XCTAssertNil(NextWaiting.pick(entries: [], current: t[0], last: nil))
+    }
+
+    func testAnUnreadTabItWentToAndReadGoesOnFromItsOldPlace() {
+        // t[0] was unread at 40 and has been read since: it is no longer an entry
+        let entries = [e(1, waiting: false, 50), e(2, waiting: false, 20), e(3, waiting: false, 30)]
+        XCTAssertEqual(NextWaiting.pick(entries: entries, current: t[0], last: e(0, waiting: false, 40)), t[3])
+        XCTAssertEqual(NextWaiting.pick(entries: entries, current: t[0], last: e(0, waiting: false, 5)), t[1], "past the oldest: wraps")
     }
 }

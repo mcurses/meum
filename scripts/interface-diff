@@ -6,9 +6,9 @@ what would break their users. scripts/release.sh --publish runs it.
   interface the compiler prints for Sources/MeumKit (swiftc -emit-module-interface-path, library evolution), the
   release's from its own sources, so every declaration counts, protocol requirements and their defaults included.
     - a declaration of the release that is gone or changed: refused (widgets built against the release would fail
-      to load); --allow-break lets a deliberate break through
+      to load); --interface-break lets a deliberate break through
     - a requirement added to a protocol without a default in an extension of it: refused (a widget built before it
-      does not implement it, and meum's first call to it would trap); --allow-break lets it through
+      does not implement it, and meum's first call to it would trap); --interface-break lets it through
     - other new declarations: listed; widgets/MINIMUM_MEUM must then name the version being released, so the
       catalog's minMeum keeps widgets that use them away from older meums
   The control API (docs/api.md, generated), refused when compared with the release:
@@ -17,9 +17,14 @@ what would break their users. scripts/release.sh --publish runs it.
     - a parameter a method now requires that the release did not (callers written for the release don't send it)
     - a meum:// link, or a query parameter of one, that is gone
   The CLI (the usage text in Sources/MeumControl/CLI.swift): a verb or sub-verb that is gone is refused (scripts call
-  them). --allow-break lets any of these through, as a deliberate break.
+  them).
+  A removal passes when the release notes say so: with --removed-in NOTES, each line `Removed: <item>` (in backticks
+  or bare) lets that one item through, named as the check names it: a method, event or settings key
+  (`workspace.setMeta`), a field of an answer, parameters or event data (`workspace.list.metadata`), a link or its
+  parameter (`meum://open?line`), a CLI verb (`meum workspace meta`). A removal not named still refuses. Anything
+  else (a newly required parameter, a MeumKit break) passes only with --interface-break.
 
-Usage: scripts/interface-diff <version being released> [<ref>] [--allow-break]
+Usage: scripts/interface-diff <version being released> [<ref>] [--removed-in NOTES] [--interface-break]
        scripts/interface-diff --self-test        (the comparison against fixtures; also runs before every check)
 """
 import os, re, subprocess, sys, tempfile
@@ -114,12 +119,6 @@ def answer_fields(text):
     return out
 
 
-def answer_fields_lost(old, new):
-    """"method: field, …" for every answer field the old api.md documents that the new one doesn't."""
-    o, n = answer_fields(old), answer_fields(new)
-    return sorted(f"{m}: {', '.join(sorted(o[m] - n[m]))}" for m in o if m in n and o[m] - n[m])
-
-
 def section(text, title):
     """The lines of api.md under `## title`, up to the next `## `."""
     m = re.search(rf"^## {title}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -150,19 +149,29 @@ def leading_objects(text):
     return {n: object_fields(o) for n, o in re.findall(r"^- `([\w.]+)`: `(\{[^`]*\})`", text, re.M)}
 
 
-def params_broken(old, new):
-    """Methods whose parameters lost a name or gained a required one, and events whose data lost a field."""
-    out = []
-    for title, kind in (("Methods", "params"), ("Events", "data")):
+def fields_gone(old, new):
+    """`method.field` for every field gone from a method's answer or parameters, or from an event's data."""
+    out = {f"{m}.{f}" for m, fs in answer_fields(old).items() if m in answer_fields(new) for f in fs - answer_fields(new)[m]}
+    for title in ("Methods", "Events"):
         o, n = leading_objects(section(old, title)), leading_objects(section(new, title))
-        for m in sorted(set(o) & set(n)):
-            gone = sorted(set(o[m]) - set(n[m]))
-            if gone:
-                out.append(f"{m}: {kind} gone: {', '.join(gone)}")
-            if kind == "params":
-                req = sorted(f for f, r in n[m].items() if r and not o[m].get(f, False))
-                if req:
-                    out.append(f"{m}: now requires {', '.join(req)}")
+        out |= {f"{m}.{f}" for m in set(o) & set(n) for f in set(o[m]) - set(n[m])}
+    return sorted(out)
+
+
+def required_added(old, new):
+    """Methods that require a parameter the release did not (absent or optional before)."""
+    o, n = leading_objects(section(old, "Methods")), leading_objects(section(new, "Methods"))
+    return sorted(f"{m} now requires {f}" for m in set(o) & set(n) for f, r in n[m].items() if r and not o[m].get(f, False))
+
+
+def named_removals(path):
+    """The items a release's notes name on `Removed:` lines (each backticked name on the line, else the rest of it)."""
+    out = set()
+    for line in (open(path).read().splitlines() if path and os.path.exists(path) else []):
+        m = re.search(r"\bRemoved:\s*(.+)", line)
+        if m:
+            ticks = re.findall(r"`([^`]+)`", m.group(1))
+            out |= {t.strip() for t in ticks} if ticks else {m.group(1).strip().rstrip(".")}
     return out
 
 
@@ -170,8 +179,8 @@ def links(text):
     """Every meum:// link and link parameter api.md names: "host" and "host?param"."""
     out = set()
     for host, query in re.findall(r"meum://(\w+)(\?[^`\s)]*)?", text):
-        out.add(host)
-        out |= {f"{host}?{p}" for p in re.findall(r"[?&](\w+)=", query or "")}
+        out.add(f"meum://{host}")
+        out |= {f"meum://{host}?{p}" for p in re.findall(r"[?&](\w+)=", query or "")}
     return out
 
 
@@ -183,10 +192,10 @@ def cli_verbs(source):
         cmd = re.match(r"^ {6}([a-z][\w-]*)(?: (\[?[a-z][\w|-]*\]?))?", line)
         if not cmd:
             continue
-        out.add(cmd.group(1))
+        out.add(f"meum {cmd.group(1)}")
         for sub in (cmd.group(2) or "").strip("[]").split("|"):
             if sub:
-                out.add(f"{cmd.group(1)} {sub}")
+                out.add(f"meum {cmd.group(1)} {sub}")
     return out
 
 
@@ -214,24 +223,34 @@ def self_test():
     ]
     old_doc = "- `a.b`: `{}` -> `{id, name}`: x.\n"
     checks += [
-        ("an answer keeping its fields passes", answer_fields_lost(old_doc, old_doc.replace("name}", "name, more}")) == []),
+        ("an answer keeping its fields passes", fields_gone(old_doc, old_doc.replace("name}", "name, more}")) == []),
         ("a removed settings key is seen", api_names("## Settings\n\n- `a`: x.\n- `b`: y.\n")
          - api_names("## Settings\n\n- `a`: x.\n") == {"b"}),
-        ("an answer losing a field is seen", answer_fields_lost(old_doc, old_doc.replace(", name", "")) == ["a.b: name"]),
+        ("an answer losing a field is seen", fields_gone(old_doc, old_doc.replace(", name", "")) == ["a.b.name"]),
     ]
     m_old = "## Methods\n\n- `a.b`: `{id, name?, split?: \"l\"|\"r\", labels: [string]}` -> `{id}`: x.\n" \
             "## Events\n\n- `a.c`: `{id, index}`: y.\n"
     usage = 'usage = """\n    commands:\n      ping   p\n      ws list|new <x>\n      sidebar [toggle|collapse]\n"""'
     checks += [
-        ("unchanged parameters pass", params_broken(m_old, m_old) == []),
-        ("a new optional parameter passes", params_broken(m_old, m_old.replace("{id, name?", "{id, more?, name?")) == []),
-        ("a new required parameter is seen", params_broken(m_old, m_old.replace("{id, name?", "{id, more, name?")) == ["a.b: now requires more"]),
-        ("an optional parameter made required is seen", params_broken(m_old, m_old.replace("name?", "name")) == ["a.b: now requires name"]),
-        ("a removed parameter is seen", params_broken(m_old, m_old.replace(", labels: [string]", "")) == ["a.b: params gone: labels"]),
-        ("a removed event field is seen", params_broken(m_old, m_old.replace("{id, index}", "{id}")) == ["a.c: data gone: index"]),
-        ("a removed link parameter is seen", links("`meum://open?path=x&line=2`") - links("`meum://open?path=x`") == {"open?line"}),
-        ("CLI verbs are read", cli_verbs(usage) == {"ping", "ws", "ws list", "ws new", "sidebar", "sidebar toggle", "sidebar collapse"}),
-        ("a removed CLI sub-verb is seen", cli_verbs(usage) - cli_verbs(usage.replace("list|new", "list")) == {"ws new"}),
+        ("unchanged parameters pass", fields_gone(m_old, m_old) == [] and required_added(m_old, m_old) == []),
+        ("a new optional parameter passes", required_added(m_old, m_old.replace("{id, name?", "{id, more?, name?")) == []),
+        ("a new required parameter is seen", required_added(m_old, m_old.replace("{id, name?", "{id, more, name?")) == ["a.b now requires more"]),
+        ("an optional parameter made required is seen", required_added(m_old, m_old.replace("name?", "name")) == ["a.b now requires name"]),
+        ("a removed parameter is seen", fields_gone(m_old, m_old.replace(", labels: [string]", "")) == ["a.b.labels"]),
+        ("a removed event field is seen", fields_gone(m_old, m_old.replace("{id, index}", "{id}")) == ["a.c.index"]),
+        ("a removed link parameter is seen", links("`meum://open?path=x&line=2`") - links("`meum://open?path=x`") == {"meum://open?line"}),
+        ("CLI verbs are read", cli_verbs(usage) == {"meum ping", "meum ws", "meum ws list", "meum ws new", "meum sidebar",
+                                                    "meum sidebar toggle", "meum sidebar collapse"}),
+        ("a removed CLI sub-verb is seen", cli_verbs(usage) - cli_verbs(usage.replace("list|new", "list")) == {"meum ws new"}),
+    ]
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+        f.write("Changes\n\n- Removed: `a.setX` and `meum ws meta`, no tool called them.\n- Removed: a.b.labels\n"
+                "- The word Removed alone names nothing.\n")
+    named = named_removals(f.name)
+    os.unlink(f.name)
+    checks += [
+        ("release notes name their removals", named == {"a.setX", "meum ws meta", "a.b.labels"}),
+        ("no notes name nothing", named_removals(None) == set()),
     ]
     failed = [name for name, ok in checks if not ok]
     if failed:
@@ -243,13 +262,27 @@ def main():
         self_test()
         print("interface-diff: self-test ok")
         return
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    allow_break = "--allow-break" in sys.argv
+    argv = sys.argv[1:]
+    notes = argv[argv.index("--removed-in") + 1] if "--removed-in" in argv and argv.index("--removed-in") + 1 < len(argv) else None
+    args = [a for a in argv if not a.startswith("--") and a != notes]
+    allow_break = "--interface-break" in argv
     if not args:
         sys.exit(__doc__)
     version, ref = args[0], (args[1] if len(args) > 1 else "github/main")
     self_test()
     problems = []
+    named = named_removals(notes)
+
+    def removals(what, items):
+        """Gone items pass when the notes name them (or with --interface-break); the rest are problems."""
+        told = [x for x in items if x in named]
+        untold = [x for x in items if x not in named]
+        if told:
+            print(f"interface-diff: {what}, named in the release notes: " + ", ".join(told))
+        if untold and allow_break:
+            print(f"interface-diff: {what} (--interface-break): " + ", ".join(untold))
+        elif untold:
+            problems.append(f"{what}, not named on a `Removed:` line of the release notes: " + ", ".join(untold))
 
     kit = os.path.join(ROOT, "Sources/MeumKit")
     now = interface({f: open(os.path.join(kit, f)).read() for f in os.listdir(kit) if f.endswith(".swift")})
@@ -278,33 +311,24 @@ def main():
     if old_api:
         new_api = open(os.path.join(ROOT, "docs/api.md")).read()
         gone = sorted(api_names(old_api) - api_names(new_api))
-        if gone and allow_break:
-            print("interface-diff: control API names removed on purpose (--allow-break): " + ", ".join(gone))
-        elif gone:
-            problems.append("control API methods, events or settings keys of the last release are gone: " + ", ".join(gone))
-        else:
+        removals("control API methods, events or settings keys gone", gone)
+        removals("fields gone from control API answers, parameters or event data", fields_gone(old_api, new_api))
+        removals("meum:// links or link parameters gone", sorted(links(old_api) - links(new_api)))
+        required = required_added(old_api, new_api)
+        if required and allow_break:
+            print("interface-diff: newly required parameters (--interface-break): " + "; ".join(required))
+        elif required:
+            problems.append("control API methods require parameters the last release did not: " + "; ".join(required))
+        if not gone:
             print("interface-diff: control API keeps every method, event and settings key")
-        broken = {
-            "control API answers lost fields the last release had": answer_fields_lost(old_api, new_api),
-            "control API parameters or event fields changed against the last release": params_broken(old_api, new_api),
-            "meum:// links or their parameters of the last release are gone": sorted(links(old_api) - links(new_api)),
-        }
-        for what, items in broken.items():
-            if items and allow_break:
-                print(f"interface-diff: {what} (--allow-break): " + "; ".join(items))
-            elif items:
-                problems.append(f"{what}: " + "; ".join(items))
     else:
         print(f"interface-diff: no docs/api.md in {ref} yet; control API not compared")
 
     old_cli = git("show", f"{ref}:Sources/MeumControl/CLI.swift")
     if old_cli:
         gone = sorted(cli_verbs(old_cli) - cli_verbs(open(os.path.join(ROOT, "Sources/MeumControl/CLI.swift")).read()))
-        if gone and allow_break:
-            print("interface-diff: CLI verbs removed on purpose (--allow-break): " + ", ".join(gone))
-        elif gone:
-            problems.append("CLI verbs of the last release are gone: " + ", ".join(gone))
-        else:
+        removals("CLI verbs gone", gone)
+        if not gone:
             print("interface-diff: the CLI keeps every verb")
 
     for p in problems:

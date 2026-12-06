@@ -14,7 +14,7 @@ a web sweep. Anything marked *unverified* rests on one secondary source.
 - **Build your own, small**: a native Swift window that hosts Ghostty terminals (libghostty), with
   [zmx](https://zmx.sh) keeping the sessions alive, and plain Claude Code hooks for the dots. None of the hard
   parts needs inventing: Supacode shows the libghostty + zmx pattern works, Tamago's sidebar is already SwiftUI,
-  and your wallpaper-glass prototype covers the visual part.
+  and an earlier prototype covers the visual part (a blurred, screen-anchored wallpaper behind the window).
 - **Until then, trim cmux** with the switches in section 4. That takes a few minutes and keeps Tamago running.
 
 ## 1. What cmux is trying to be
@@ -58,7 +58,7 @@ terminal manager is now one part of it.
 | Lower load for background workspaces / hibernation | lower redraw rate for hidden surfaces, plus suspending agents | free with a session daemon (see 5) |
 | Auto-resume after restart | stored session id per pane → `claude --resume <id>` in the same directory | easy to do, fiddly to get right |
 | Hosting Tamago | CmuxExtensionKit sidebar + the cmux CLI (`rpc extension.sidebar.snapshot`, `sidebar-state`, `events`) | a small adapter |
-| *Wanted:* nicer visuals, wallpaper | an earlier wallpaper-glass prototype (screen-anchored, blurred wallpaper behind an opaque window) | already prototyped |
+| *Wanted:* nicer visuals, wallpaper | an earlier prototype (screen-anchored, blurred wallpaper behind an opaque window) | already prototyped |
 
 Everything you use sits on four ideas: a window with a sidebar, a split tree, a session daemon, and a hook
 pipe. Everything you don't use is the other 90% of cmux.
@@ -131,7 +131,7 @@ the window.** Each piece is replaceable.
 - **Tamago.** `SidebarView`/`SidebarModel` are SwiftUI already. Replace `CmuxExtensionKit` with a small in-app
   protocol, or load it as a plugin bundle. Point the daemon's few cmux CLI calls at `meum` equivalents (snapshot,
   events, set-status). Its own state, memory and `claude -p` remarks don't change.
-- **Visuals.** Bring in wallpaper-glass as the window background, optionally a wallpaper per workspace, with
+- **Visuals.** Bring in the prototype's glass as the window background, optionally a wallpaper per workspace, with
   your own sidebar styling.
 - **CLI.** Keep it small: `meum new|select|list|notify|events`. Socket-based, so Tamago and scripts can drive it.
 - **Explicitly out of scope:** browser, cloud, agent messaging (other tools do that), diff/review, telemetry and

@@ -15,12 +15,11 @@ public enum SettingsJSON {
     nonisolated(unsafe) public static var themeNames: (() -> [String])?
 
     public static let socketReadOnly: Set<String> = ["widgetDeveloperMode", "widgetTeamIDs", "widgetCatalogURL",
-                                                     "statusLinkSchemes", "linkOpenFolders", "linkOpenSuffixes",
-                                                     "boardOpenFolders", "boardOpenSuffixes"]
+                                                     "statusLinkSchemes", "linkOpenFolders", "linkOpenSuffixes"]
 
     /// The refusal a socket client gets for a read-only key.
     public static func socketRefusal(_ key: String) -> String {
-        if key.hasPrefix("linkOpen") || renamed[key] != nil {
+        if key.hasPrefix("linkOpen") {
             return "'\(key)' can't be changed from a program: which folders and file types a meum://open link may "
                 + "open is the user's decision, made only in meum's Settings ▸ Folders that links may open"
         }
@@ -83,12 +82,8 @@ public enum SettingsJSON {
     public static let keys: [String] = documented.map(\.key)
 
     /// Keys still answered for one release after they went away, so a reader can move on: what they read now.
-    public static let retired: [(key: String, doc: String)] = [
-        ("sidebarShowMetadata", "removed after 0.5.7 with the row text it switched; reads false, and `settings.set` accepts a bool and changes nothing. Goes in the release after next"),
-        ("boardOpenFolders", "renamed after 0.5.7: reads `linkOpenFolders`. Goes in the release after next"),
-        ("boardOpenSuffixes", "renamed after 0.5.7: reads `linkOpenSuffixes`. Goes in the release after next"),
-    ]
-    static let renamed = ["boardOpenFolders": "linkOpenFolders", "boardOpenSuffixes": "linkOpenSuffixes"]
+    /// None now: `sidebarShowMetadata`, `boardOpenFolders` and `boardOpenSuffixes` were answered in 0.5.7 only.
+    public static let retired: [(key: String, doc: String)] = []
 
     /// The sidebar row's show/hide switches.
     public static let sidebarShowKeys: [String] = keys.filter { $0.hasPrefix("sidebarShow") }
@@ -102,9 +97,7 @@ public enum SettingsJSON {
     static func str(_ s: String?) -> JSON { s.map { .string($0) } ?? .null }
 
     public static func value(_ s: Settings, _ key: String) -> JSON? {
-        if let now = renamed[key] { return value(s, now) }
         switch key {
-        case "sidebarShowMetadata": return .bool(false)
         case "cardGap": return num(s.cardGap)
         case "cornerRadius": return num(s.cornerRadius)
         case "sidebarWidth": return num(s.sidebarWidth)
@@ -281,7 +274,6 @@ public enum SettingsJSON {
                 throw ControlError.invalidParams("'statusLinkSchemes' needs a list of URL schemes other than http(s), file, shortcuts and x-apple.systempreferences (those are asked about every time)")
             }
             s.statusLinkSchemes = Array(NSOrderedSet(array: items)).compactMap { $0 as? String }
-        case "sidebarShowMetadata": _ = try bool()   // retired: accepted, changes nothing (`retired`)
         case "linkOpenFolders":
             // reached by the Settings window only (the socket refuses the key before this)
             guard let items = v.isNull ? [] : v.arrayValue?.compactMap(\.stringValue),

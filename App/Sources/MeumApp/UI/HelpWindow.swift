@@ -6,7 +6,7 @@ import SwiftUI
 /// the command line tool and who may use it, how to uninstall). Each Help menu item opens it at its topic.
 @MainActor
 final class HelpWindowController: NSObject {
-    enum Topic: String, CaseIterable { case start, dots, cli, uninstall }
+    enum Topic: String, CaseIterable { case start, dots, groups, cli, uninstall }
 
     let nav = ScrollTarget()
     private let socket: String
@@ -80,17 +80,28 @@ struct HelpView: View {
                     bullet("The dots need meum's Claude hooks (Settings ▸ Claude hooks ▸ Install).")
                     legend(.systemOrange, "Claude is waiting for you: a permission or a question")
                     legend(.systemGreen, "Claude is working (on a tab)")
-                    legend(.systemBlue, "Claude finished and you haven't looked yet")
+                    legend(.systemBlue, "Claude finished a turn you started and you haven't looked yet (a turn only a delivered message or a background task started stays grey)")
                     legend(NSColor(white: 0.6, alpha: 1), "Claude is idle")
                     HStack(spacing: 8) {
                         Circle().stroke(Color(nsColor: NSColor(white: 0.6, alpha: 1)), lineWidth: 1.2).frame(width: 7, height: 7)
-                        Text("A ring on a tab: Claude runs there, but meum hears nothing from it (no hooks in that profile, or it started before they were installed)")
+                        Text("A ring on a tab: Claude runs there, but meum hears nothing from it (no hooks in that profile, or it started before they were installed). For a config folder other than ~/.claude*: meum hooks install --config-dir <folder>")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    bullet("In the sidebar each Claude session in a workspace is one dot, coloured as on its tab: orange, blue, green or grey. A folded group shows its most urgent one. Workspace ▸ Go to Next Waiting Session (⌘J) shows the next tab where Claude waits for you, then the next finished one you haven't read.")
+                    bullet("In the sidebar each Claude session in a workspace is one dot, coloured as on its tab: orange, blue, green or grey. A folded group shows its most urgent one. Workspace ▸ Go to Next Waiting Session (⌘J) shows the next tab where Claude waits for you, then the next finished one you haven't read. Workspace ▸ Replies… (⇧⌘J) shows what each session answered since you last wrote to it, without going there. Terminal ▸ Show Session Summary (⌥⌘J) turns one Claude tab into its summary: its state and last line at the top, its replies below when the card has room; the terminal runs on underneath, and Return or the Terminal button brings it back.")
+                    bullet("Terminal ▸ Put Tab to Sleep stops a Claude tab's session when it is neither working nor waiting for you; right-click a workspace to put all its Claude tabs to sleep. A sleeping tab keeps its place and shows its summary, and uses no memory or processor. Wake, Return or the same menu resumes the session where it stopped.")
                     bullet("Chips on a tab are labels the Claude session in it set on itself; chips on a sidebar row are the workspace's own labels. meum doesn't check who set them.")
                 }
                 .id(HelpWindowController.Topic.dots.rawValue)
+
+                Section("Groups kept elsewhere") {
+                    bullet("Settings ▸ Groups takes two commands: one that reads which project each folder belongs to and which group that project is in, and one that saves a change you make. With both set, the sidebar's groups follow your projects on every Mac that uses the same commands.")
+                    bullet("Both run as `$SHELL -l -c '<command>'` in your home folder, get JSON on stdin and answer JSON on stdout. Exit status 0 is success; anything else, or no answer within 20 seconds, fails, and the first line of stderr is shown as the reason.")
+                    bullet("Read, stdin: `{\"folders\": [\"/abs/path\", …]}`. Answer: `{\"folders\": {\"/abs/path\": {\"project\": \"…\", \"group\": {\"id\": \"…\", \"name\": \"…\"} or null} or null}, \"groups\": [{\"id\", \"name\"}, …]}`. A folder mapped to null belongs to no project; a folder left out couldn't be looked up, and nothing changes for it. A linked group whose id is missing from `groups` is unlinked and kept here.")
+                    bullet("Save, stdin, one change per call: `{\"folder\": \"/abs/path\", \"group\": {\"id\": \"…\"}}` (into an existing group), `{\"folder\": …, \"group\": {\"name\": \"…\"}}` (into a new group), `{\"folder\": …, \"group\": null}` (out of its group), or `{\"rename\": {\"id\": \"…\", \"name\": \"…\"}}`. Answer: `{\"group\": {\"id\", \"name\"} or null}`.")
+                    bullet("Only what you do in the sidebar is saved: a drag, a new group, a rename, taking a workspace out. A change that can't be saved waits in a queue (it survives a restart), shows “!” on its group or row with the reason, and is sent again at the next read; nothing is undone here. A read is taken only when nothing is waiting.")
+                    bullet("A workspace's folder is its home folder on this Mac. Right-click ▸ Keep Apart from Its Project's Group keeps one where you put it, on this Mac only (⊘ on its row); nothing about it is saved.")
+                }
+                .id(HelpWindowController.Topic.groups.rawValue)
 
                 Section("Command line tool, Claude Code and control socket") {
                     bullet("In every meum tab the `meum` command is on the PATH: type `meum help` for everything it can do.")

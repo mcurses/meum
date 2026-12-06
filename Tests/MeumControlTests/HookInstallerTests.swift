@@ -111,8 +111,9 @@ final class HookInstallerTests: XCTestCase {
         for d in HookInstaller.discoverConfigDirs(home: home) {
             guard let text = try? String(contentsOfFile: d + "/settings.json", encoding: .utf8) else { continue }
             let copy = configDir(text, name: ".claude-copy")
-            if i.status(of: target(copy, i)).isInstalled {
-                // this machine's real settings already carry the hook: uninstall + install must round-trip
+            if !i.status(of: target(copy, i)).installedEvents.isEmpty {
+                // this machine's real settings already carry the hook (perhaps an older meum's events): uninstall +
+                // install must round-trip
                 try i.apply(i.plan(.uninstall, target: target(copy, i)))
                 XCTAssertFalse(i.status(of: target(copy, i)).isInstalled)
                 try i.apply(i.plan(.install, target: target(copy, i)))
@@ -316,7 +317,7 @@ final class HookInstallerTests: XCTestCase {
         let partial = "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"$HOME/.local/bin/meum-hook\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
         let dir = configDir(partial)
         let i = installer()
-        XCTAssertEqual(i.status(of: target(dir, i)).missingEvents, ["SessionStart", "UserPromptSubmit", "Notification", "SessionEnd"])
+        XCTAssertEqual(i.status(of: target(dir, i)).missingEvents, ["SessionStart", "UserPromptSubmit", "Notification", "PostToolUse", "SessionEnd"])
         try i.apply(i.plan(.install, target: target(dir, i)))
         let j = try JSON.parse(TestSupport.read(dir + "/settings.json"))
         XCTAssertEqual(j["hooks"]?["Stop"]?.arrayValue?.count, 1)

@@ -11,7 +11,7 @@ uncommitted changes; see `vendor/PROVENANCE.txt`).
   pet and the daemon client. They are copied byte for byte, and `build.sh` checks that with `cmp`
   against the Tamago repo. They build against a 70-line stand-in for cmux's `CmuxExtensionKit`. The
   real SDK has about 1,400 lines plus ExtensionKit and XPC.
-- **It renders and animates on the wallpaper-glass sidebar card.** It shows your real 29 workspaces
+- **It renders and animates on the glass sidebar card.** It shows 29 real workspaces
   from the running cmux, colour stripes, session dots, the unread badge, the port chip, Tama's bubble,
   and the egg's feet stepping every second. Two screenshots 1.1 s apart differ only in the sprite area.
 - **The daemon side is where the real port work is.** The node daemon calls the cmux CLI in eleven

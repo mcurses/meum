@@ -37,6 +37,29 @@ final class AgentTrackerTests: XCTestCase {
     }
 
     /// After a restart: a restored idle state shows, a tab that already reported keeps its own, the next hook rules.
+    func testSinceMarksWhenItStartedWaitingOrFinishedNotWhenItWasRead() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart", extra: ["source": "startup"]), at: at(0))
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p1"]), at: at(1))
+        XCTAssertEqual(t.state(of: tab)?.since, at(1).timeIntervalSince1970)
+        t.apply(tab: tab, configDir: "", payload: hook("Notification", extra: ["notification_type": "permission_prompt"]), at: at(5))
+        XCTAssertEqual(t.state(of: tab)?.since, at(5).timeIntervalSince1970)
+        // asked again while waiting, then read: still waiting since 5
+        t.apply(tab: tab, configDir: "", payload: hook("Notification", extra: ["notification_type": "permission_prompt", "message": "again"]), at: at(7))
+        t.markRead(tab: tab, at: at(8))
+        XCTAssertEqual(t.state(of: tab)?.since, at(5).timeIntervalSince1970)
+        t.apply(tab: tab, configDir: "", payload: hook("PostToolUse"), at: at(9))
+        t.apply(tab: tab, configDir: "", payload: hook("Stop", extra: ["prompt_id": "p1"]), at: at(12))
+        XCTAssertEqual(t.state(of: tab)?.since, at(12).timeIntervalSince1970)
+        XCTAssertEqual(t.state(of: tab)?.unread, true)
+        t.markRead(tab: tab, at: at(13))
+        t.markUnread(tab: tab, at: at(20))
+        XCTAssertEqual(t.state(of: tab)?.since, at(20).timeIntervalSince1970, "marked unread by hand: from then")
+        // Claude Code's record says it waits: from the record's time
+        t.applyRecord(tab: tab, ClaudeSessionRecord(sessionID: "s1", status: .waiting, waitingFor: "input needed", statusUpdatedAt: at(30).timeIntervalSince1970))
+        XCTAssertEqual(t.state(of: tab)?.since, at(30).timeIntervalSince1970)
+    }
+
     func testRestoreFillsOnlyTabsWithoutState() {
         var t = AgentTracker()
         t.apply(tab: "A", configDir: nil, payload: hook("UserPromptSubmit"), at: at(0))
@@ -113,6 +136,65 @@ final class AgentTrackerTests: XCTestCase {
         t.apply(tab: tab, configDir: nil, payload: hook("UserPromptSubmit", extra: ["prompt_id": "p2"]), at: at(10))
         XCTAssertEqual(t.state(of: tab)?.phase, .running)
         XCTAssertEqual(t.state(of: tab)?.unread, false)
+    }
+
+    /// An auto-compaction mid-turn sends SessionStart (source compact) with the same id: the session keeps working.
+    func testCompactionKeepsThePhase() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(0))
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart", extra: ["source": "compact"]), at: at(10))
+        XCTAssertEqual(t.state(of: tab)?.phase, .running)
+        t.apply(tab: tab, configDir: "", payload: hook("Notification", extra: ["notification_type": "permission_prompt"]), at: at(20))
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart", extra: ["source": "compact"]), at: at(30))
+        XCTAssertEqual(t.state(of: tab)?.phase, .needsInput)
+        XCTAssertEqual(t.state(of: tab)?.unread, true)
+        // a resume or clear still starts idle
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart", extra: ["source": "resume"]), at: at(40))
+        XCTAssertEqual(t.state(of: tab)?.phase, .idle)
+        // a compaction of another session id is a new session
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(50))
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart", sid: "s2", extra: ["source": "compact"]), at: at(60))
+        XCTAssertEqual(t.state(of: tab)?.phase, .idle)
+        XCTAssertEqual(t.state(of: tab)?.sessionID, "s2")
+    }
+
+    /// A turn the person's prompt did not start ends grey, and leaves an earlier unread mark alone.
+    func testATurnNotThePersonsLeavesTheReadState() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(0))
+        t.apply(tab: tab, configDir: "", payload: hook("Stop"), at: at(1), personsTurn: false)
+        XCTAssertEqual(t.state(of: tab)?.phase, .idle)
+        XCTAssertEqual(t.state(of: tab)?.unread, false)
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p2"]), at: at(10))
+        t.apply(tab: tab, configDir: "", payload: hook("Stop", extra: ["prompt_id": "p2"]), at: at(11))
+        XCTAssertEqual(t.state(of: tab)?.unread, true)
+        // a delivered message starts the next turn: the person's unread answer stays marked through it
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p3"]), at: at(20), personsTurn: false)
+        XCTAssertEqual(t.state(of: tab)?.phase, .running)
+        XCTAssertEqual(t.state(of: tab)?.unread, true)
+        t.apply(tab: tab, configDir: "", payload: hook("Stop", extra: ["prompt_id": "p3"]), at: at(21), personsTurn: false)
+        XCTAssertEqual(t.state(of: tab)?.unread, true)
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p4"]), at: at(30))
+        XCTAssertEqual(t.state(of: tab)?.unread, false, "the person's own prompt")
+    }
+
+    /// Answering a question or a permission sends no UserPromptSubmit; the next tool's PostToolUse says it works again.
+    func testToolAfterWaitingRunsAgain() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(0))
+        XCTAssertEqual(t.apply(tab: tab, configDir: "", payload: hook("PostToolUse", extra: ["tool_name": "Bash"]), at: at(1)), .ignored,
+                       "a tool while running changes nothing")
+        t.apply(tab: tab, configDir: "", payload: hook("Notification", extra: ["notification_type": "elicitation_dialog"]), at: at(2))
+        XCTAssertEqual(t.apply(tab: tab, configDir: "", payload: hook("PostToolUse", extra: ["agent_id": "a1"]), at: at(3)), .ignored,
+                       "a subagent's tool does not answer the question")
+        XCTAssertEqual(t.apply(tab: tab, configDir: "", payload: hook("PostToolUse", sid: "other"), at: at(4)), .ignored)
+        t.apply(tab: tab, configDir: "", payload: hook("PostToolUse", extra: ["tool_name": "AskUserQuestion"]), at: at(5))
+        XCTAssertEqual(t.state(of: tab)?.phase, .running)
+        XCTAssertEqual(t.state(of: tab)?.unread, false)
+        t.apply(tab: tab, configDir: "", payload: hook("Stop"), at: at(6))
+        XCTAssertEqual(t.apply(tab: tab, configDir: "", payload: hook("PostToolUse", extra: ["tool_name": "Read"]), at: at(7)), .ignored,
+                       "a finished turn stays finished")
+        XCTAssertEqual(t.state(of: tab)?.phase, .idle)
     }
 
     func testSessionStartOverwritesSessionId() {
@@ -310,5 +392,58 @@ final class AgentTrackerTests: XCTestCase {
         XCTAssertEqual(bus.backlog(after: 0).events.last?.data["agent"], .null)
         XCTAssertThrowsError(try svc.handleHook(params: ["payload": hook("Stop")]))
         XCTAssertThrowsError(try svc.handleHook(params: ["tab": "T", "payload": "str"]))
+    }
+
+    func rec(_ st: ClaudeSessionRecord.Status, _ secs: TimeInterval, sid: String = "s1", for what: String? = nil) -> ClaudeSessionRecord {
+        ClaudeSessionRecord(sessionID: sid, status: st, waitingFor: what, statusUpdatedAt: at(secs).timeIntervalSince1970)
+    }
+
+    func testSessionRecordCorrectsMissedHooksButNeverOverridesNewerOnes() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("SessionStart"), at: at(0))
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(10))
+        XCTAssertNil(t.applyRecord(tab: tab, rec(.idle, 9)), "older than the last hook")
+        XCTAssertNil(t.applyRecord(tab: tab, rec(.idle, 20, sid: "other")), "another session's record")
+        XCTAssertNil(t.applyRecord(tab: "TAB-2", rec(.idle, 20)), "a tab without a session")
+        XCTAssertNil(t.applyRecord(tab: tab, rec(.busy, 11)), "nothing new")
+        XCTAssertEqual(t.state(of: tab)?.phase, .running)
+
+        let w = t.applyRecord(tab: tab, rec(.waiting, 12, for: "permission prompt"))
+        XCTAssertEqual(w?.phase, .needsInput)
+        XCTAssertEqual(w?.waitingFor, "permission prompt")
+        XCTAssertEqual(w?.unread, true)
+        XCTAssertNil(t.applyRecord(tab: tab, rec(.waiting, 12, for: "permission prompt")), "the same record again")
+
+        let b = t.applyRecord(tab: tab, rec(.busy, 13))
+        XCTAssertEqual(b?.phase, .running)
+        XCTAssertNil(b?.waitingFor)
+        XCTAssertEqual(b?.unread, false)
+
+        // a turn stopped with Esc sends no Stop hook: the record finishes it
+        let i = t.applyRecord(tab: tab, rec(.idle, 14))
+        XCTAssertEqual(i?.phase, .idle)
+        XCTAssertEqual(i?.unread, true)
+        // a newer hook still wins
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit", extra: ["prompt_id": "p2"]), at: at(15))
+        XCTAssertNil(t.applyRecord(tab: tab, rec(.idle, 14)))
+        XCTAssertEqual(t.state(of: tab)?.phase, .running)
+    }
+
+    func testRecordInTheFocusedTabIsNotUnreadAndHooksClearWaitingFor() {
+        var t = AgentTracker()
+        t.setFocusedTab(tab, at: at(0))
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(1))
+        XCTAssertEqual(t.applyRecord(tab: tab, rec(.waiting, 2, for: "permission prompt"))?.unread, false)
+        XCTAssertEqual(t.applyRecord(tab: tab, rec(.idle, 3))?.unread, false)
+        t.applyRecord(tab: tab, rec(.waiting, 4, for: "permission prompt"))
+        t.apply(tab: tab, configDir: "", payload: hook("Stop"), at: at(5))
+        XCTAssertNil(t.state(of: tab)?.waitingFor)
+    }
+
+    func testAgentNeedsInputNotificationMeansWaiting() {
+        var t = AgentTracker()
+        t.apply(tab: tab, configDir: "", payload: hook("UserPromptSubmit"), at: at(1))
+        t.apply(tab: tab, configDir: "", payload: hook("Notification", extra: ["notification_type": "agent_needs_input"]), at: at(2))
+        XCTAssertEqual(t.state(of: tab)?.phase, .needsInput)
     }
 }

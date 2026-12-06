@@ -18,8 +18,10 @@
 # set, so --tag refuses while its tag trigger is off: a public commit and tag with no release behind them helps nobody.
 # Once it is on, --publish stays the fallback (after a failed Actions run too: the public commit and tag are reused).
 # --zmx-protocol-change lets --publish ship a zmx wire protocol other than the last public release's
-# (scripts/zmx-protocol). --meumkit-break lets a MeumKit or control API change that is not an addition through
-# (scripts/interface-diff).
+# (scripts/zmx-protocol). A control API method, field, meum:// link or CLI verb the last release had passes the
+# interface check (scripts/interface-diff) only when docs/releases/<version>.md names it on a `Removed:` line, so the
+# reader is told; --interface-break lets any other break through (a MeumKit change that is not an addition, a newly
+# required parameter).
 # --no-gate publishes without a release gate (MEUM_RELEASE_GATE, below).
 # --prebuilt signs and notarizes the build/meum.app that scripts/setup.sh --release, MEUM_VERSION=<version>
 # MEUM_URL_SCHEME=1 scripts/build-app.sh release and scripts/api-smoke made from this same checkout just before
@@ -31,20 +33,22 @@
 #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarize with these instead of the profile (the release workflow)
 #   MEUM_RELEASE_GATE       with --publish or --tag: a local command that must succeed before anything is pushed (it
 #                           gets the commit as its argument); both refuse without one unless --no-gate
+#   MEUM_RELEASE_REVIEW     with the gate: when the gate refuses, a local command that reviews the commit (its
+#                           argument) and returns only when the review has finished; the gate is then asked once more
 #   MEUM_SKIP_NOTARIZE=1    sign only (for a quick local check of the hardened-runtime build)
 #
 # Local everyday builds stay on scripts/build-app.sh with the self-signed identity: a Developer ID build is a
 # different signer to macOS, so installing it over a local build asks for privacy grants again (once).
 set -eu
 
-VERSION="${1:?usage: scripts/release.sh <version> [--tag | --publish [--notes FILE]] [--zmx-protocol-change] [--meumkit-break] [--no-gate]}"
+VERSION="${1:?usage: scripts/release.sh <version> [--tag | --publish [--notes FILE]] [--zmx-protocol-change] [--interface-break] [--no-gate]}"
 shift
 PUBLISH=0
 TAG=0
 PREBUILT=0
 NOTES=""
 ZMX_CHANGE=0
-MEUMKIT_BREAK=0
+INTERFACE_BREAK=0
 NO_GATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,7 +57,7 @@ while [ $# -gt 0 ]; do
     --prebuilt) PREBUILT=1 ;;
     --notes) NOTES="${2:?--notes needs a file}"; shift ;;
     --zmx-protocol-change) ZMX_CHANGE=1 ;;
-    --meumkit-break) MEUMKIT_BREAK=1 ;;
+    --interface-break) INTERFACE_BREAK=1 ;;
     --no-gate) NO_GATE=1 ;;
     *) echo "release: unknown option $1" >&2; exit 2 ;;
   esac
@@ -80,9 +84,11 @@ if [ "$PUBLISH" = 1 ] || [ "$TAG" = 1 ]; then
   NOW_PROTO="$(grep -v '^#' "$R/scripts/zmx-protocol" | tr -d ' \n')"
   PUB_PROTO="$(git -C "$R" show "${MEUM_PUBLIC_REMOTE:-github}/main:scripts/zmx-protocol" 2>/dev/null | grep -v '^#' | tr -d ' \n')"
   PUB_PROTO="${PUB_PROTO:-1}"   # releases up to 0.4.0 predate the file; their zmx spoke 1
-  # MeumKit additions only (and MINIMUM_MEUM bumped when it grew), no control API method or event dropped
-  "$R/scripts/interface-diff" "$VERSION" "${MEUM_PUBLIC_REMOTE:-github}/main" $([ "$MEUMKIT_BREAK" = 1 ] && echo --allow-break) ||
-    { echo "release: the interface check failed (scripts/interface-diff; --meumkit-break for a deliberate break)" >&2; exit 1; }
+  # MeumKit additions only (and MINIMUM_MEUM bumped when it grew); a removal from the control API or the CLI only
+  # when the release notes name it
+  "$R/scripts/interface-diff" "$VERSION" "${MEUM_PUBLIC_REMOTE:-github}/main" --removed-in "$R/docs/releases/$VERSION.md" \
+    $([ "$INTERFACE_BREAK" = 1 ] && echo --interface-break) ||
+    { echo "release: the interface check failed (scripts/interface-diff): name each removal on a \`Removed:\` line of docs/releases/$VERSION.md, or --interface-break" >&2; exit 1; }
   if [ "$NOW_PROTO" != "$PUB_PROTO" ] && [ "$ZMX_CHANGE" != 1 ]; then
     echo "release: zmx wire protocol $PUB_PROTO -> $NOW_PROTO: updated copies could not reach their running sessions." >&2
     echo "release: read scripts/zmx-protocol; pass --zmx-protocol-change to release anyway" >&2
@@ -92,8 +98,19 @@ if [ "$PUBLISH" = 1 ] || [ "$TAG" = 1 ]; then
   # it gets the commit being released as its argument; without one set, --publish and --tag refuse unless --no-gate
   if [ -n "${MEUM_RELEASE_GATE:-}" ]; then
     echo "release: gate: $MEUM_RELEASE_GATE"
-    (cd "$R" && $MEUM_RELEASE_GATE "$(git -C "$R" rev-parse HEAD)") ||
-      { echo "release: the release gate (MEUM_RELEASE_GATE) refused; nothing pushed" >&2; exit 1; }
+    GATE_COMMIT="$(git -C "$R" rev-parse HEAD)"
+    if ! (cd "$R" && $MEUM_RELEASE_GATE "$GATE_COMMIT"); then
+      # the commit released is the commit reviewed: a review that failed or ended without passing leaves the gate shut
+      [ -n "${MEUM_RELEASE_REVIEW:-}" ] ||
+        { echo "release: the release gate (MEUM_RELEASE_GATE) refused; nothing pushed" >&2; exit 1; }
+      echo "release: review: $MEUM_RELEASE_REVIEW $GATE_COMMIT (waits for it to finish)"
+      (cd "$R" && $MEUM_RELEASE_REVIEW "$GATE_COMMIT") ||
+        { echo "release: the review (MEUM_RELEASE_REVIEW) did not finish; nothing pushed" >&2; exit 1; }
+      [ "$(git -C "$R" rev-parse HEAD)" = "$GATE_COMMIT" ] ||
+        { echo "release: the tree moved during the review; nothing pushed" >&2; exit 1; }
+      (cd "$R" && $MEUM_RELEASE_GATE "$GATE_COMMIT") ||
+        { echo "release: the release gate refused after the review; nothing pushed" >&2; exit 1; }
+    fi
   elif [ "$NO_GATE" = 1 ]; then
     echo "release: gate: none (--no-gate)"
   else

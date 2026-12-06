@@ -9,7 +9,7 @@
 import Foundation
 
 public struct HookInstaller {
-    public static let events = ["SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"]
+    public static let events = ["SessionStart", "UserPromptSubmit", "Stop", "Notification", "PostToolUse", "SessionEnd"]
     public static let defaultHookCommand = "$HOME/.local/bin/meum-hook"
     /// Substring that marks a hook command as ours.
     public static let marker = "meum-hook"

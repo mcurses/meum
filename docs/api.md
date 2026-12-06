@@ -9,9 +9,11 @@ a request `{"id": 1, "method": "workspace.list", "params": {…}}` gets `{"id": 
 `invalid_params`, `not_found`, `conflict`, `unavailable`, `forbidden`, `internal`. `system.ping` lists the methods
 a running meum serves; a client should ask before it relies on a newer one. Changes are additions only: a new
 method, a new optional parameter with a default, a new field in an answer, a new setting. Removals so far: 0.5.5
-dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); after 0.5.7 the setting
-`sidebarShowMetadata` went and `boardOpenFolders`/`boardOpenSuffixes` became `linkOpenFolders`/`linkOpenSuffixes`,
-all three still answered for one release (Settings, below).
+dropped `tab.sendText` (keystrokes through zmx; `tab.paste` types into a tab); 0.5.7 removed the setting
+`sidebarShowMetadata` and renamed `boardOpenFolders`/`boardOpenSuffixes` to `linkOpenFolders`/`linkOpenSuffixes`;
+the three old keys answered in 0.5.7 only and are gone in 0.5.8. 0.5.8 also dropped `workspace.setMeta` and
+`meum workspace meta`, with nothing in their place (no tool called them); a workspace's `metadata` keeps what was
+set before.
 
 The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
 whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
@@ -37,12 +39,12 @@ browser tab already open in another card of the workspace, or opens a new one wi
 
 ### model
 
-- `tree`: `{}` -> the whole model: workspaces with their groups, cards, tabs, labels, status entries and agent states.
+- `tree`: `{}` -> the whole model: workspaces with their groups, cards, tabs, labels, status entries and agent states. Each workspace also carries `folders`, `livesOn` and `ownWorkingCopy`, as in `workspace.list`. A tab on another machine carries `machine` `{id, name, kind}` (`kind` `shell` or `attach`; null on this Mac): the person opens such tabs from the workspace's context menu only, and no method opens one or types into one.
 - `notify`: `{tab?, title, body?}`: a macOS notification, on behalf of `tab` when given.
 
 ### workspace
 
-- `workspace.list`: `{}` -> `[{id, name, selected, focusedTabID, focusedCardID, tabCount, cwd, cwds, branch, remotes, color, icon, pinned, group, labels, metadata, status, ports, agents}]`: every workspace in sidebar order; `selected` is the one shown, `focusedTabID` its focused tab (null without one), `labels` the workspace's own chips. Workspaces are named by id or by a unique name everywhere.
+- `workspace.list`: `{}` -> `[{id, name, selected, focusedTabID, focusedCardID, tabCount, cwd, cwds, branch, remotes, color, icon, pinned, group, labels, metadata, status, ports, agents}]`: every workspace in sidebar order; `selected` is the one shown, `focusedTabID` its focused tab (null without one), `labels` the workspace's own chips. Workspaces are named by id or by a unique name everywhere. Also, read-only: `folders` `[{id, name, remote, path, setup, clones}]`, the folders it works in, first the home folder (`id` is the git remote URL, or `name:<name>` without one; `path` this machine's, null when it has none; `clones` `[{machine {id, name}, path, setupRan}]` its clones on other machines); `livesOn` `{where, machine}`, `where` being `thisMachine`, `anotherMachine` or `both` and `machine` `{id, name}` (null on this machine; a machine's host is never shown); `ownWorkingCopy`, whether each session gets its own working copy. The person sets these in meum's window only (the workspace's "Where it lives…", Settings ▸ Machines): no method, CLI command or MCP tool changes machines, hosts, attach commands, setup commands, folder paths or where a workspace lives, or starts a clone.
 - `workspace.new`: `{name?, cwd?, color?}` -> `{id}`: a new workspace with one terminal tab.
 - `workspace.select`: `{id}`: shows the workspace.
 - `workspace.rename`: `{id, name}`.
@@ -51,7 +53,6 @@ browser tab already open in another card of the workspace, or opens a new one wi
 - `workspace.setColor`: `{id, color}`: `#rrggbb`, or null to clear.
 - `workspace.setIcon`: `{id, icon}`: an emoji or up to two characters, `sf:<symbol>`, or null / "none" to clear.
 - `workspace.setLabels`: `{id, labels: [string]}`: chips on the workspace's sidebar row (at most 4, 24 characters each; empty clears).
-- `workspace.setMeta`: `{id, key, value | null}` sets or removes one entry; `{id, metadata: {key: value | null}}` several. Key-value data that other tools keep on a workspace and read back from `workspace.list` and `workspace.changed`, such as which dashboard a workspace links to (`<tool>.<key>` keys by convention). meum itself does not show it.
 - `workspace.setGroup`: `{id | ids: [ws…], group | null}`: into a group (at its end), or out of theirs.
 - `workspace.pin`: `{id, pinned?}` (default true): a pinned workspace stays at the top of the sidebar.
 - `workspace.markRead`: `{id}`: marks every Claude session in the workspace read (blue dots go grey).
@@ -71,12 +72,12 @@ browser tab already open in another card of the workspace, or opens a new one wi
 
 ### tab
 
-- `tab.new`: `{workspace?, card?, cwd?, command?, split?: "right"|"down", widget?, config?}` -> `{id, workspace, card}`: a terminal tab, in `card` (default the focused card) or in a new card split off it.
+- `tab.new`: `{workspace?, card?, cwd?, command?, split?: "right"|"down", widget?, config?}` -> `{id, workspace, card}`: a terminal tab, in `card` (default the focused card) or in a new card split off it. Its session (and `command`) starts at once, also in a workspace that is not on screen; there, `tab.paste` answers `unavailable` until the workspace was shown.
 - `tab.select`: `{tab | claude, activate?}`: shows the tab (and its workspace). `claude` names the tab by the Claude Code session running in it (its session id, or a unique prefix of 8 or more characters); `activate: true` also brings meum to the front, for a click in another app.
 - `tab.close`: `{tab}`: closes the tab and ends its terminal.
 - `tab.focused`: `{}` -> `{workspace, tab, widget, name, labels}`: the selected workspace's id and its focused tab (a terminal or a widget tab; `widget` is the widget id, null for a terminal); `name` is the Claude Code session's own name, null without one; `labels` the labels that session set on its tab (`tab.setLabels`, empty without).
 - `tab.setLabels`: `{tab, labels: [string]}` -> `{tab, labels}`: short labels an agent attaches to its session (at most 4, each at most 24 characters), shown as chips on its tab and workspace row; an empty list clears them. They belong to the tab's Claude session and are dropped when it ends; a tab without one answers `unavailable`.
-- `tab.paste`: `{tab, text, submit?}` -> `{tab, submitted}`: text pasted into a tab's terminal as a paste (bracketed when its program enabled mode 2004), wherever that tab is; no focus change, no clipboard. `submit: true` presses Return after the text on the same path, so it can't overtake it (meum before 0.5 ignores it and omits `submitted`). Errors: not_found (no such tab), unavailable (a widget tab, or a terminal not attached yet: its workspace was not shown since meum started).
+- `tab.paste`: `{tab, text, submit?}` -> `{tab, submitted}`: text pasted into a tab's terminal as a paste (bracketed when its program enabled mode 2004), wherever that tab is; no focus change, no clipboard. `submit: true` presses Return after the text on the same path, so it can't overtake it (meum before 0.5 ignores it and omits `submitted`). Errors: not_found (no such tab), unavailable (a widget tab, a tab on another machine, or a terminal not attached yet: its workspace was not shown since meum started).
 - `tab.move`: `{tab, card?, index?, split?: "left"|"right"|"up"|"down"}`: without `split`, into `card` (default its own) at `index`; with `split`, into a new card on that side of `card`. An emptied card is removed; the target may be in another workspace.
 
 ### split
@@ -125,16 +126,16 @@ browser tab already open in another card of the workspace, or opens a new one wi
 `events.subscribe` streams `{"seq": n, "type": "…", "data": {…}}` lines.
 
 - `workspace.added`: `{workspace, index}`: a new workspace (the full workspace object, as in `tree`).
-- `workspace.changed`: `{id, fields…}`: something about a workspace changed (name, colour, order, ports, branch, remotes, …).
+- `workspace.changed`: `{id, fields, index?, workspace?, ports?, remotes?, branch?}`: something about a workspace changed; `fields` names what (name, color, icon, metadata, pinned, cwd, index, layout, focus, places, ports, remotes, branch; `places`: its folders, where it lives or its working-copy switch). A change to the workspace itself carries its `index` and the full `workspace` object; a change of ports, remotes or branch carries only that value.
 - `workspace.removed`: `{id}`.
-- `workspace.selected`: `{id}`: the shown workspace changed.
-- `tab.added`: `{tab, workspace, card, …}`: a new tab.
-- `tab.changed`: `{id, …}`: a tab's title, directory or session name changed.
+- `workspace.selected`: `{id, previous}`: the shown workspace changed (`previous` null when none was shown).
+- `tab.added`: `{tab, workspace, card}`: a new tab (the full tab object, as in `tree`).
+- `tab.changed`: `{id, workspace, card, fields, tab}`: a tab changed; `fields` names what (title, cwd, command, agent, card), `tab` is the full tab object.
 - `tab.removed`: `{id, workspace}`.
-- `tab.selected`: `{id, …}`: a card's selected tab changed.
-- `tab.moved`: `{id, …}`: a tab went to another card or position.
+- `tab.selected`: `{id, workspace, previous}`: the focused tab changed (`previous` null when there was none).
+- `tab.moved`: `{id, workspace, card, index, fromWorkspace, fromCard}`: a tab went to another card or position.
 - `tab.labels`: `{tab, labels}`: the labels a session set on its tab.
-- `split.resized`: `{split, ratio}`.
+- `split.resized`: `{id, workspace, axis, ratio, previous}`: a split was resized; `id` is the split's, `ratio` its first share, `previous` the share before.
 - `settings.changed`: `{key, value}`: one setting changed (from Settings or `settings.set`).
 - `status.changed`: `{workspace, key, value, color, url}`: a status entry was set or (value null) cleared.
 - `status.clicked`: `{workspace, key, value, url}`: the user clicked a status entry that has a url.
@@ -188,9 +189,3 @@ The keys of `settings.get` and `settings.set` (generated from `SettingsJSON.docu
 - `sidebarShowShortcuts`: bool, … the ⌘1…9 shortcut.
 - `sidebarShowPin`: bool, … the pin on pinned workspaces.
 - `sidebarShowIcons`: bool, … the workspace's icon before its name (the rail always shows it).
-
-Still answered, going away:
-
-- `sidebarShowMetadata`: removed after 0.5.7 with the row text it switched; reads false, and `settings.set` accepts a bool and changes nothing. Goes in the release after next.
-- `boardOpenFolders`: renamed after 0.5.7: reads `linkOpenFolders`. Goes in the release after next.
-- `boardOpenSuffixes`: renamed after 0.5.7: reads `linkOpenSuffixes`. Goes in the release after next.
