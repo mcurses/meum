@@ -10,6 +10,10 @@ enum Log {
 
     static func info(_ s: String) { write("info", s); logger.info("\(s, privacy: .public)") }
     static func error(_ s: String) { write("error", s); logger.error("\(s, privacy: .public)") }
+    /// meum waits on the person: one line when it asks, one when the person answers, both naming the same `what`, so
+    /// a look-back can count how often meum asked and what came of it.
+    static func ask(_ what: String) { info("ask: \(what)") }
+    static func answer(_ what: String, _ answer: String) { info("answer: \(what): \(answer)") }
     /// Only with the debug interface on (test runs): measurements and other chatter.
     nonisolated(unsafe) static var debugEnabled = false
     static func debug(_ s: @autoclosure () -> String) { if debugEnabled { write("debug", s()) } }

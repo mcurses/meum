@@ -57,6 +57,7 @@ final class SetupSheetController: NSObject {
 
     private func present(on window: NSWindow) {
         guard sheet == nil else { return }
+        Log.ask("set up Claude Code (first start)")
         let view = SetupView(model: model, close: { [weak self] in self?.close() },
                              uninstall: { [weak self] in self?.close(); self?.onUninstallHelp?() })
         let host = NSHostingController(rootView: view)
@@ -70,6 +71,7 @@ final class SetupSheetController: NSObject {
 
     private func close() {
         guard let s = sheet else { return }
+        if model.phase == .ready { Log.answer("set up Claude Code (first start)", model.offers.isEmpty ? "close" : "not now") }
         s.sheetParent?.endSheet(s)
         sheet = nil
     }
@@ -121,6 +123,7 @@ final class SetupModel: ObservableObject {
     func run() {
         let todo = offers.filter { chosen.contains($0.step) }
         guard !todo.isEmpty else { return }
+        Log.answer("set up Claude Code (first start)", "set up \(todo.map(\.step.rawValue).joined(separator: ", "))")
         phase = .running
         let shell = self.shell, cli = Self.cliPath, home = self.home
         DispatchQueue.global(qos: .userInitiated).async {

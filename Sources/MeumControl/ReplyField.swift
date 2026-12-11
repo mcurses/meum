@@ -8,7 +8,7 @@
 // - prompt: the session is idle and its last turn ended with a question; the text is the person's next message.
 // The session record and the transcript are Claude Code's internals: any shape meum doesn't know means no field, and
 // the panel offers Go to Tab instead. Permission prompts never get a field (a wrong key there turns a no into a yes).
-// No record, no field. Right before the paste the app checks again: the same offer, a record whose status time hasn't
+// No record (or one without a status time), no field. Right before the paste the app checks again: the same offer, a record whose status time hasn't
 // changed since the panel showed it, and Claude's process reading the tab's keyboard (`TerminalForeground`); a Claude
 // that was killed or stopped would leave the text and its Return to the shell.
 import Foundation
@@ -112,6 +112,8 @@ public enum ReplyField {
 
     /// The offer for a session, or nil (the panel then offers Go to Tab). `record` is Claude Code's session record.
     public static func offer(phase: AgentPhase, record: ClaudeSessionRecord?, log: ReplyLog) -> Offer? {
+        // the status time is what the paste compares against: without it a change can't be seen
+        guard record?.statusUpdatedAt != nil else { return nil }
         switch phase {
         case .needsInput:
             guard let r = record, r.status == .waiting, r.waitingFor == questionWaitingFor,

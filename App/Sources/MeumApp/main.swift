@@ -67,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater = Updater(stateDir: paths.directory, feedOverride: options.updateFeed, launchEnv: options.launchEnv,
                           isolated: options.isolated)
         updater.enabled = { [weak self] in self?.settings.value.checkUpdates ?? false }
+        updater.installWhenAway = { [weak self] in self?.settings.value.installUpdatesWhenIdle ?? false }
+        updater.isAway = { Self.personIsAway() }
+        updater.turnOnInstallWhenAway = { [weak self] in _ = try? self?.settings.set("installUpdatesWhenIdle", .bool(true)) }
         control.updater = updater
         settingsWindow.checkForUpdates = { [weak self] in self?.updater.checkInteractively() }
         menu = MainMenu(controller: controller)
@@ -112,6 +115,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         widgets.startHelpers()
         widgets.reload()
         if !options.background { NSApp.activate(ignoringOtherApps: true) }
+        controller.noteView.onAction = { [weak self] id, action in self?.noteAction(id, action) }
+        controller.noteView.onDismiss = { [weak self] id in self?.dismissNote(id) }
+        if let n = updater.installedNote() {
+            notes.append(NoteView.Note(id: Self.updateNoteID, header: "Updated", title: "meum \(n.to) is installed",
+                                       detail: "It installed while you were away (you had \(n.from)); your terminals kept running. Settings ▸ Updates turns this off.",
+                                       actions: n.page == nil ? [] : [.init(id: "notes", label: "Release Notes")]))
+            controller.showNotes(notes)
+        }
+        updater.showOffer = { [weak self] r in self?.showUpdateOffer(r) }
         if options.debugDir == nil { updater.startAutomaticChecks() }
         if HookInstaller.mayRefreshScript(bundlePath: Bundle.main.bundlePath, home: NSHomeDirectory(),
                                           isolated: options.isolated, debug: options.debugDir != nil) {
@@ -139,6 +151,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: notes
+
+    /// What meum did by itself and tells the person, on the card under the sidebar.
+    private var notes: [NoteView.Note] = []
+    static let updateNoteID = "update-installed"
+    static let offerNoteID = "update-available"
+    /// The release the update note offers.
+    private var offeredRelease: Updater.Release?
+
+    /// A release the automatic check found, as a note: Install, the consent to install while away, Release Notes,
+    /// Later. A newer release replaces an older one's note.
+    func showUpdateOffer(_ r: Updater.Release) {
+        Log.ask("update to \(r.version) (note)")
+        offeredRelease = r
+        // laid out from the bottom right: Install and Later together, the rest above them
+        var actions: [NoteView.Note.Action] = []
+        if r.page != nil { actions.append(.init(id: Updater.Choice.notes.rawValue, label: "Release Notes")) }
+        var detail = "You have \(updater.currentVersion). Installing restarts meum; your terminals keep running and come back as they were."
+        if updater.offersAwayConsent {
+            actions.append(.init(id: Updater.Choice.installAndFromNowOn.rawValue, label: "Install, and always while away"))
+            detail += " \u{201C}Always while away\u{201D} installs later releases by themselves when you haven\u{2019}t used the Mac for 10 minutes."
+        }
+        actions.append(.init(id: Updater.Choice.install.rawValue, label: "Install"))
+        let note = NoteView.Note(id: Self.offerNoteID, header: "Update", title: "meum \(r.version) is available",
+                                 detail: detail, actions: actions, dismiss: "Later")
+        notes.removeAll { $0.id == Self.offerNoteID }
+        notes.append(note)
+        controller.showNotes(notes)
+    }
+
+    func noteAction(_ id: String, _ action: String) {
+        switch id {
+        case Self.updateNoteID:
+            guard action == "notes", let s = updater.installedNote()?.page, let u = URL(string: s),
+                  u.scheme == "https" else { return }
+            InstalledAppOpen.open(u)
+        case Self.offerNoteID:
+            guard let r = offeredRelease, let choice = Updater.Choice(rawValue: action) else { return }
+            // the notes leave the offer up; an install takes it away (a failure says so in a dialog)
+            if choice != .notes { removeNote(id); offeredRelease = nil }
+            updater.answer(r, choice)
+        default: break
+        }
+    }
+
+    func dismissNote(_ id: String) {
+        if id == Self.updateNoteID { updater.dismissInstalledNote() }
+        if id == Self.offerNoteID, let r = offeredRelease { offeredRelease = nil; updater.answer(r, .later) }
+        removeNote(id)
+    }
+
+    private func removeNote(_ id: String) {
+        notes.removeAll { $0.id == id }
+        controller.showNotes(notes)
+    }
+
+    /// How long without keyboard or mouse input counts as away, for installing an update.
+    static let awayAfter: TimeInterval = 10 * 60
+
+    /// No keyboard or mouse input anywhere on the Mac for `awayAfter`, and no dialog or sheet of meum's open.
+    static func personIsAway() -> Bool {
+        guard let any = CGEventType(rawValue: ~0) else { return false }
+        let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+        return quiet >= awayAfter && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
+    }
+
     /// The widgets other programs offered, on the card under the sidebar.
     func showOffers() {
         let teams = settings.value.widgetTeamIDs
@@ -150,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Install or No on an offer card. A failed install says why in a sheet on the window.
     func answerOffer(_ id: String, install: Bool) {
+        Log.answer("install the offered widget \(id)", install ? "install" : "no")
         guard install else { control.installer.declineOffer(id); return }
         do {
             try control.installer.acceptOffer(id)
@@ -175,6 +254,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if try installer.refreshScript(from: src) { Log.info("hooks: refreshed \(installer.scriptDestination ?? "")") }
             } catch {
                 Log.error("hooks: could not refresh the hook script: \(error)")
+            }
+            for r in installer.refreshEntries() {
+                if let why = r.skipped {
+                    Log.info("hooks: \(r.settingsPath) lacks meum hooks this version uses; left alone: \(why). Settings ▸ Hooks ▸ Install adds them")
+                } else if !r.added.isEmpty {
+                    Log.info("hooks: added \(r.added.joined(separator: ", ")) to \(r.settingsPath) (backup \(r.backupPath ?? "none"))")
+                }
             }
         }
     }
@@ -263,10 +349,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if url.scheme == "meum", url.host == "focus", let t = query.first(where: { $0.name == "tab" })?.value {
+            // meum://focus?tab=<tab id> ($TERMINAL_FOCUS_URL): that tab, whatever runs in it
+            if let id = UUID(uuidString: t), controller.selectTab(id) { controller.bringToFront() }
+            else { Log.error("link \(url.absoluteString): no such tab") }
+            return
+        }
         guard url.scheme == "meum", url.host == "focus", let ref = query.first(where: { $0.name == "claude" })?.value,
               !ref.isEmpty else {
             // no focus change: a link from anywhere must not pull the user's keystrokes into meum
-            Log.error("link \(url.absoluteString): not one meum knows (meum://focus?claude=<session id>, meum://open?path=<absolute path> or meum://settings?pane=<pane>)")
+            Log.error("link \(url.absoluteString): not one meum knows (meum://focus?claude=<session id>, meum://focus?tab=<tab id>, meum://open?path=<absolute path> or meum://settings?pane=<pane>)")
             return
         }
         // the same lookup as tab.select {claude}: a whole id or a unique prefix

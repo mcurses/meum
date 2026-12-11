@@ -187,8 +187,9 @@ final class PlacesModel: ObservableObject {
         return machines.first { $0.id == m }
     }
 
-    /// Opens "Clone on <machine>" for a folder (or "Run setup" when it is cloned there and setup hasn't run). Nothing
-    /// runs until the person presses Clone there.
+    /// Opens "Clone on <machine>" for a folder (or "Run setup" when it is cloned there and setup hasn't run) and runs
+    /// it at once, at the default path, unless its setup command was imported and hasn't run yet: then nothing runs
+    /// until the person presses Clone there.
     func openClone(_ i: Int) {
         guard let f = folders[safe: i], f.remote != nil, let m = otherMachine else { return }
         let id = f.id
@@ -200,6 +201,8 @@ final class PlacesModel: ObservableObject {
             }
             self.onRecord?(id, m.id, path, setupRan)
         }
+        // only an imported command not yet run waits for the press; the person's own open is the go otherwise
+        if clone?.waitsForPress == false { clone?.start() }
     }
 
     func addLocal() {
@@ -240,6 +243,7 @@ final class PlacesModel: ObservableObject {
                     guard let self, self.folders.indices.contains(i) else { return }
                     // stored as typed; Save trims it and refuses more than one line
                     self.folders[i].setup = v.isEmpty ? nil : v
+                    self.folders[i].setupImported = nil   // what stands there now, the person typed or kept
                     do { _ = try ProjectFolder.normalizedSetup(v); self.error = nil } catch { self.error = "\(error)" }
                 })
     }
@@ -330,7 +334,7 @@ struct PlacesView: View {
             .padding([.horizontal, .bottom], 16)
         }
         .frame(minWidth: 540, minHeight: 460)
-        .sheet(item: $model.clone) { c in CloneView(model: c, close: { model.clone = nil }) }
+        .sheet(item: $model.clone) { c in CloneView(model: c, close: { c.closed(); model.clone = nil }) }
     }
 
     @ViewBuilder private func otherMachineStatus(_ i: Int, _ f: ProjectFolder, _ m: Machine) -> some View {

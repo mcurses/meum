@@ -72,9 +72,12 @@ final class DebugControl {
         try? "\(controller.window.windowNumber)\n".write(to: dir.appendingPathComponent("window.id"),
                                                          atomically: true, encoding: .utf8)
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("cmd"))
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        // common modes: commands also arrive while an alert runs modally (`modal buttons|press`)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         log("ready pid=\(getpid()) window=\(controller.window.windowNumber)")
     }
 
@@ -359,6 +362,19 @@ final class DebugControl {
             }
             NSApp.postEvent(up, atStart: false)
             w.sendEvent(down)
+        case "modal":
+            // modal buttons | modal press TITLE: the open alert's buttons, or press one (scripted checks of a dialog)
+            guard let w = NSApp.modalWindow else { throw Failure(description: "no modal window") }
+            func buttons(_ v: NSView) -> [NSButton] { (v as? NSButton).map { [$0] } ?? v.subviews.flatMap(buttons) }
+            let all = w.contentView.map(buttons) ?? []
+            switch args.first {
+            case "buttons": Log.info("debug: modal buttons: " + all.map(\.title).joined(separator: " | "))
+            case "press":
+                let t = args.dropFirst().joined(separator: " ")
+                guard let b = all.first(where: { $0.title == t }) else { throw Failure(description: "no button \(t)") }
+                b.performClick(nil)
+            default: throw Failure(description: "modal buttons|press TITLE")
+            }
         case "settings-window":
             guard let settingsWindow else { throw Failure(description: "no settings window") }
             if rest == "close" { settingsWindow.close() } else { settingsWindow.show() }
@@ -380,6 +396,18 @@ final class DebugControl {
                 try JSONSerialization.data(withJSONObject: setup.debugState).write(to: URL(fileURLWithPath: args[1]))
             default: throw Failure(description: "setup home DIR|show|yes|no|dump FILE")
             }
+        case "update-offer":
+            // update-offer: what the automatic check does when it finds a release (the feed: MEUM_UPDATE_FEED)
+            guard let app = NSApp.delegate as? AppDelegate else { throw Failure(description: "no app") }
+            Task { @MainActor in
+                do {
+                    if let r = try await app.updater.check() { app.showUpdateOffer(r) }
+                } catch { Log.error("debug update-offer: \(error)") }
+            }
+        case "note":
+            // note ACTION|dismiss: press a button of the note shown under the sidebar
+            guard args.count == 1 else { throw Failure(description: "need ACTION|dismiss") }
+            guard controller.noteView.press(args[0]) else { throw Failure(description: "no note, or it has no \(args[0])") }
         case "offer":
             // offer ID yes|no: Install or No on the offer card
             guard args.count == 2, let app = NSApp.delegate as? AppDelegate else { throw Failure(description: "need ID yes|no") }
@@ -588,6 +616,8 @@ final class DebugControl {
             ] as [String: Any],
             "switcher": controller.switcher.debugState,
             "replies": controller.replies.debugState, "summaries": controller.summaryDebugState, "groupLink": controller.groupLink.debugState, "remote": controller.remoteDebugState,
+            "notes": controller.noteView.notes.map { ["id": $0.id, "title": $0.title, "detail": $0.detail,
+                                                       "actions": $0.actions.map(\.id), "dismiss": $0.dismiss] as [String: Any] },
             "offers": controller.offerView.items.map { ["id": $0.id, "team": $0.team, "trusted": $0.teamTrusted,
                                                          "note": OfferView.note($0)] as [String: Any] },
             "dividers": controller.dividerViews.map { id, v in

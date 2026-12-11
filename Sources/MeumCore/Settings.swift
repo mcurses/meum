@@ -124,6 +124,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var resumeClaude: Bool = true
     /// Look for a new meum release at launch and once a day (release builds only).
     public var checkUpdates: Bool = true
+    /// A new release the daily check found installs by itself once the person has been away from the Mac for a while
+    /// (no keyboard or mouse input), instead of asking; a note says so afterwards. Off (the default): it asks; the
+    /// update dialog's "Install, and from now on while I'm away" installs and turns this on.
+    public var installUpdatesWhenIdle: Bool = false
     /// The one-line hint at the bottom of the window (gestures, terminals survive quitting, Settings, Help), until
     /// it is closed.
     public var showStartHint: Bool = true
@@ -191,6 +195,7 @@ public struct Settings: Codable, Equatable, Sendable {
         resumeClaude = v(.resumeClaude, d.resumeClaude)
         shortcuts = v(.shortcuts, d.shortcuts)
         checkUpdates = v(.checkUpdates, d.checkUpdates)
+        installUpdatesWhenIdle = v(.installUpdatesWhenIdle, d.installUpdatesWhenIdle)
         showStartHint = v(.showStartHint, d.showStartHint)
         setupOffered = v(.setupOffered, d.setupOffered)
         machines = v(.machines, d.machines)

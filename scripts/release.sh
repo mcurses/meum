@@ -64,6 +64,36 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$PUBLISH" = 1 ] && [ "$TAG" = 1 ] && { echo "release: --tag or --publish, not both" >&2; exit 2; }
+# one release run per checkout: two runs share build/release and would sign, notarize and upload each other's files.
+# The lock is a directory (mkdir is atomic) holding the owner's pid and its process start time; a lock whose
+# process is gone, or whose pid now belongs to a process that started at another time, is stale and taken over.
+LOCK_ROOT="$(cd "$(dirname "$0")/.." && pwd)/build"
+LOCK="$LOCK_ROOT/.release-lock"
+mkdir -p "$LOCK_ROOT"
+lock_started() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
+take_lock() {
+  mkdir "$LOCK" 2>/dev/null || return 1
+  printf '%s\n%s\n%s\n%s\n' "$$" "$(lock_started $$)" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "release.sh $VERSION" >"$LOCK/owner"
+}
+if ! take_lock; then
+  OPID="$(sed -n 1p "$LOCK/owner" 2>/dev/null || true)"
+  OSTART="$(sed -n 2p "$LOCK/owner" 2>/dev/null || true)"
+  OSINCE="$(sed -n 3p "$LOCK/owner" 2>/dev/null || true)"
+  OWHAT="$(sed -n 4p "$LOCK/owner" 2>/dev/null || true)"
+  if [ -n "$OPID" ] && kill -0 "$OPID" 2>/dev/null && [ "$(lock_started "$OPID")" = "$OSTART" ]; then
+    echo "release: another release run of this checkout is going: $OWHAT, pid $OPID, since $OSINCE. Wait for it to end; nothing was started." >&2
+    exit 1
+  fi
+  if [ -z "$OPID" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
+    # just created by a run that hasn't written its owner file yet
+    echo "release: another release run of this checkout is starting; nothing was started." >&2
+    exit 1
+  fi
+  echo "release: taking over a stale lock (${OWHAT:-unknown run}, pid ${OPID:-?}, since ${OSINCE:-?}: that process is gone)" >&2
+  rm -rf "$LOCK"
+  take_lock || { echo "release: another release run of this checkout started just now; nothing was started." >&2; exit 1; }
+fi
+trap 'rm -rf "$LOCK"' EXIT
 # --tag only makes sense while a pushed tag starts the release workflow (its `push: tags` trigger is commented out
 # while releases are built on this Mac)
 if [ "$TAG" = 1 ] && ! grep -Eq '^[[:space:]]*push:' "$(dirname "$0")/../.github/workflows/release.yml"; then

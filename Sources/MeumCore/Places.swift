@@ -81,9 +81,13 @@ public struct ProjectFolder: Codable, Equatable, Sendable, Identifiable {
     public var remote: String?
     /// Machine key (`thisMachine` or a machine id) -> the folder's path there.
     public var paths: [String: String]
-    /// A command to run once after cloning on another machine (the clone sheet runs it on the person's press). Set
-    /// only in the workspace sheet.
+    /// A command to run once after cloning on another machine. Typed in the workspace sheet, or read from an imported
+    /// file (then `setupImported`).
     public var setup: String?
+    /// The setup command came from an imported file and has neither run anywhere nor been edited in the workspace
+    /// sheet: the clone sheet shows it and waits for the person's press. A command the person typed runs as soon as
+    /// they open the clone.
+    public var setupImported: Bool?
     /// The machine keys (`Machine.id`) whose clone the setup command ran in; nil: none. Recorded only by the clone
     /// sheet.
     public var setupDone: [String]?

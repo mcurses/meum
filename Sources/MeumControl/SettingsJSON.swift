@@ -15,13 +15,22 @@ public enum SettingsJSON {
     nonisolated(unsafe) public static var themeNames: (() -> [String])?
 
     public static let socketReadOnly: Set<String> = ["widgetDeveloperMode", "widgetTeamIDs", "widgetCatalogURL",
-                                                     "statusLinkSchemes", "linkOpenFolders", "linkOpenSuffixes"]
+                                                     "statusLinkSchemes", "linkOpenFolders", "linkOpenSuffixes",
+                                                     "installUpdatesWhenIdle", "agentIconAsk"]
 
     /// The refusal a socket client gets for a read-only key.
     public static func socketRefusal(_ key: String) -> String {
         if key.hasPrefix("linkOpen") {
             return "'\(key)' can't be changed from a program: which folders and file types a meum://open link may "
                 + "open is the user's decision, made only in meum's Settings ▸ Folders that links may open"
+        }
+        if key == "installUpdatesWhenIdle" {
+            return "'installUpdatesWhenIdle' can't be changed from a program: installing updates while the user is away "
+                + "is their consent, given only in meum (the update note, or Settings ▸ Updates)"
+        }
+        if key == "agentIconAsk" {
+            return "'agentIconAsk' can't be changed from a program: whether a session may set a workspace's icon and "
+                + "colour without asking is the user's choice, made only in meum's Settings"
         }
         return key == "statusLinkSchemes"
             ? "'statusLinkSchemes' can't be changed from a program: meum asks the user on the first click on a link of "
@@ -49,7 +58,7 @@ public enum SettingsJSON {
         ("background", "`\"glass\"` (also `\"tint\"`), `\"vibrancy\"`, `\"liquid\"` or `\"solid\"`"),
         ("wallpaper", "bool, the pinned wallpaper under the material"),
         ("liquidStyle", "`\"regular\"` or `\"clear\"`"),
-        ("agentIconAsk", "`\"set\"`, `\"suggest\"` (default) or `\"never\"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all"),
+        ("agentIconAsk", "`\"set\"`, `\"suggest\"` (default) or `\"never\"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all; read-only here"),
         ("focusFrameSaturation", "number 0…1, the focused card's frame: 1 the workspace colour, 0 grey"),
         ("focusFrameOpacity", "number 0…1"),
         ("glassBlur", "number 0…40"),
@@ -65,6 +74,7 @@ public enum SettingsJSON {
         ("resumeClaude", "bool, resume Claude Code sessions after a reboot"),
         ("shortcuts", "{action id: `\"cmd+shift+r\"` or null}, every action's combination in effect (null: none); setting it takes an object of the actions to change. One action alone: the key `shortcut.<action id>`, set to a combination, `\"none\"` (no shortcut) or null (the default)"),
         ("checkUpdates", "bool, the daily release check"),
+        ("installUpdatesWhenIdle", "bool, a release the daily check found installs while the person is away instead of asking; read-only here"),
         ("showStartHint", "bool, the one-line hint at the bottom of the window, until closed"),
         ("statusLinkSchemes", "[scheme], link schemes besides http(s) a status entry's click opens without asking; added when the user says yes in meum; read-only here"),
         ("linkOpenFolders", "[absolute folder], folders a `meum://open?path=…` link may open files from (default none); read-only here, changed in Settings ▸ Folders that links may open"),
@@ -125,6 +135,7 @@ public enum SettingsJSON {
         case "reattachSessions": return .bool(s.reattachSessions)
         case "resumeClaude": return .bool(s.resumeClaude)
         case "checkUpdates": return .bool(s.checkUpdates)
+        case "installUpdatesWhenIdle": return .bool(s.installUpdatesWhenIdle)
         case "showStartHint": return .bool(s.showStartHint)
         case "sidebarShowBranch": return .bool(s.sidebarShowBranch)
         case "sidebarShowDirectory": return .bool(s.sidebarShowDirectory)
@@ -259,6 +270,7 @@ public enum SettingsJSON {
         case "reattachSessions": s.reattachSessions = try bool()
         case "resumeClaude": s.resumeClaude = try bool()
         case "checkUpdates": s.checkUpdates = try bool()
+        case "installUpdatesWhenIdle": s.installUpdatesWhenIdle = try bool()
         case "showStartHint": s.showStartHint = try bool()
         case "sidebarShowBranch": s.sidebarShowBranch = try bool()
         case "sidebarShowDirectory": s.sidebarShowDirectory = try bool()

@@ -7,16 +7,16 @@ final class RemoteTabTests: XCTestCase {
 
     func testShellTab() throws {
         let home = try RemoteCommand.tab(RemoteTab(machine: machine.id, kind: .shell), machine: machine)
-        XCTAssertEqual(home.arguments, ["-t", "--", "user@box.example"])
+        XCTAssertEqual(home.arguments, ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", "user@box.example"])
         XCTAssertNil(home.remoteCommand)
         let inFolder = try RemoteCommand.tab(RemoteTab(machine: machine.id, kind: .shell, path: "~/code/repo one"), machine: machine)
-        XCTAssertEqual(inFolder.arguments, ["-t", "--", "user@box.example", "cd \"$HOME\"/'code/repo one' && exec \"$SHELL\" -l"])
-        XCTAssertEqual(inFolder.display, "/usr/bin/ssh -t -- user@box.example 'cd \"$HOME\"/'\\''code/repo one'\\'' && exec \"$SHELL\" -l'")
+        XCTAssertEqual(inFolder.arguments, ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", "user@box.example", "cd \"$HOME\"/'code/repo one' && exec \"$SHELL\" -l"])
+        XCTAssertEqual(inFolder.display, "/usr/bin/ssh -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- user@box.example 'cd \"$HOME\"/'\\''code/repo one'\\'' && exec \"$SHELL\" -l'")
     }
 
     func testAttachTab() throws {
         let t = RemoteTab(machine: machine.id, kind: .attach, path: "~/code/repo-one", session: "repo-one")
-        XCTAssertEqual(try RemoteCommand.tab(t, machine: machine).arguments, ["-t", "--", "user@box.example", "screen -dr repo-one"])
+        XCTAssertEqual(try RemoteCommand.tab(t, machine: machine).arguments, ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", "user@box.example", "screen -dr repo-one"])
         var odd = t
         odd.session = "a b"
         XCTAssertThrowsError(try RemoteCommand.tab(odd, machine: machine), "a space would split a single-quoted {name}")
@@ -46,7 +46,8 @@ final class RemoteTabTests: XCTestCase {
         for kind in [RemoteTab.Kind.shell, .attach] {
             let r = try RemoteCommand.tab(RemoteTab(machine: machine.id, kind: kind, path: "~/x", session: "s"), machine: machine)
             let opts = r.arguments.prefix { $0 != "--" }
-            XCTAssertEqual(Array(opts), ["-t"])
+            XCTAssertEqual(Array(opts), ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
+            XCTAssertFalse(opts.contains { ["-A", "-L", "-R", "-D", "-W", "-X", "-Y"].contains($0) || $0.contains("Forward") })
         }
     }
 

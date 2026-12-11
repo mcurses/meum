@@ -262,13 +262,15 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Check for updates automatically", isOn: plainBool("checkUpdates") { $0.checkUpdates })
+                Toggle("Install them while I'm away", isOn: plainBool("installUpdatesWhenIdle") { $0.installUpdatesWhenIdle })
+                    .disabled(!model.value.checkUpdates)
                 HStack {
                     Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Check Now") { checkForUpdates?() }
                 }
-                Text("New versions come from github.com/mcurses/meum. Installing restarts meum; your terminals keep running. Claude sessions keep their meum tools until they restart.")
+                Text("New versions come from github.com/mcurses/meum. Installing restarts meum; your terminals keep running. Claude sessions keep their meum tools until they restart. While you’re away means ten minutes without keyboard or mouse input and no meum dialog open; a note under the sidebar says what was installed.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: {
                 HStack(spacing: 6) { Text("Updates"); if updates.appUpdate != nil { UpdateDot() } }

@@ -303,6 +303,46 @@ public struct HookInstaller {
     }
 
     /// Whether any discovered config dir has meum's hooks (fully or partly).
+    /// What a launching meum did to one settings file's hook entries.
+    public struct Refresh: Equatable, Sendable {
+        public var settingsPath: String
+        /// Events added; empty when the file was left alone.
+        public var added: [String]
+        public var backupPath: String?
+        /// Why the file was left alone although events are missing (written in the log).
+        public var skipped: String?
+    }
+
+    /// Completes meum's hook entries where they were installed before: a newer meum may hook more events, and the
+    /// person shouldn't have to press Install again for it. Only adds missing events, with a backup first; a file with
+    /// none of meum's hooks, one whose meum entries point at another command (set up by hand), one that would have to
+    /// be laid out anew, or one that can't be read is left alone. The first install into a config folder stays the
+    /// person's own step.
+    public func refreshEntries(now: Date = Date()) -> [Refresh] {
+        var out: [Refresh] = []
+        for t in targets(for: Self.discoverConfigDirs(home: home)) {
+            let st = status(of: t)
+            guard st.error == nil, !st.installedEvents.isEmpty, !st.missingEvents.isEmpty else { continue }
+            var r = Refresh(settingsPath: t.settingsPath, added: [], backupPath: nil, skipped: nil)
+            if !st.outdatedEvents.isEmpty {
+                r.skipped = "its meum hooks run another command"
+            } else {
+                let plan = plan(.install, target: t)
+                if let e = plan.error { r.skipped = e }
+                else if !plan.notes.isEmpty { r.skipped = plan.notes.joined(separator: "; ") }
+                else {
+                    do {
+                        let a = try apply(plan, now: now)
+                        r.added = a.wrote ? st.missingEvents : []
+                        r.backupPath = a.backupPath
+                    } catch { r.skipped = "\(error)" }
+                }
+            }
+            out.append(r)
+        }
+        return out
+    }
+
     public func anyInstalled() -> Bool {
         targets(for: Self.discoverConfigDirs(home: home)).contains { !status(of: $0).installedEvents.isEmpty }
     }

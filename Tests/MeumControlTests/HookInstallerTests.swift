@@ -324,6 +324,25 @@ final class HookInstallerTests: XCTestCase {
         XCTAssertTrue(i.status(of: target(dir, i)).isInstalled)
     }
 
+    func testALaunchCompletesOnlyHooksInstalledBefore() throws {
+        let home = temp()
+        let stopOnly = "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"$HOME/.local/bin/meum-hook\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        let partial = configDir(stopOnly, in: home, name: ".claude")
+        let never = configDir(Self.fixture, in: home, name: ".claude-other")
+        let byHand = configDir(stopOnly.replacingOccurrences(of: "$HOME/.local/bin/meum-hook", with: "/opt/x/meum-hook --v"), in: home, name: ".claude-hand")
+        let i = installer(home: home)
+        let r = i.refreshEntries()
+        XCTAssertEqual(r.count, 2, "\(r)")
+        let done = r.first { $0.settingsPath.hasPrefix(partial) }
+        XCTAssertEqual(done?.added, ["SessionStart", "UserPromptSubmit", "Notification", "PostToolUse", "SessionEnd"])
+        XCTAssertNotNil(done?.backupPath)
+        XCTAssertTrue(i.status(of: target(partial, i)).isInstalled)
+        XCTAssertEqual(r.first { $0.settingsPath.hasPrefix(byHand) }?.skipped, "its meum hooks run another command")
+        XCTAssertEqual(TestSupport.read(never + "/settings.json"), Self.fixture, "never installed there: untouched")
+        XCTAssertEqual(i.refreshEntries().map(\.settingsPath), [r.first { $0.skipped != nil }!.settingsPath],
+                       "complete now; the hand-made one is only reported again")
+    }
+
     // MARK: errors leave files alone
 
     func testBadFilesProduceErrorsAndAreNotTouched() throws {

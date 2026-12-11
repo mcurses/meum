@@ -6,8 +6,9 @@ import AppKit
 ///
 /// It is a titled, resizable window with all its chrome hidden (no title bar, no buttons, no shadow), so macOS
 /// and window managers treat it as a standard window: its edges and corners resize it, the Window menu and
-/// tiling work, Rectangle moves it. By mouse, the sidebar's header and the strip over the top gap
-/// (`WindowDragStrip`) move it, as a title bar would; a terminal card's top bar moves that card.
+/// tiling work, Rectangle moves it. By mouse, only the sidebar's header moves it, as a title bar would: the window is
+/// not movable otherwise (`isMovable` off), because the hidden title bar covers the top of every card and a press
+/// on a tab there would move the window instead of the tab. A terminal card's top bar moves that card.
 final class ContainerWindow: NSWindow {
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.titled, .resizable, .miniaturizable, .fullSizeContentView],
@@ -23,6 +24,7 @@ final class ContainerWindow: NSWindow {
         collectionBehavior = [.managed, .fullScreenNone]
         title = "meum"
         acceptsMouseMovedEvents = true
+        isMovable = false
     }
 
     // borderless windows can't become key (no keyboard input) unless they say so
@@ -44,26 +46,10 @@ final class RootView: NSView {
     }
 }
 
-/// The top gap above the cards: a title bar without a bar. Dragging it moves the window, a double click does what
-/// the user's "double-click a window's title bar" setting says (zoom by default). Painted with a 1% fill so the
-/// window server does not pass its clicks through to the app behind.
-final class WindowDragStrip: NSView {
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 0, alpha: 0.01).setFill()
-        dirtyRect.fill()
-    }
-
-    override func mouseDown(with event: NSEvent) { window?.titleBarMouseDown(event) }
-}
-
 extension NSWindow {
     /// What a mouse down on a title bar does: a drag moves the window, a double click does what the user's
-    /// "double-click a window's title bar" setting says (zoom by default). For meum's stand-ins for a title bar:
-    /// the top gap and the sidebar's header.
+    /// "double-click a window's title bar" setting says (zoom by default). For meum's stand-in for a title bar, the
+    /// sidebar's header: the window is movable only for this drag.
     func titleBarMouseDown(_ event: NSEvent) {
         if event.clickCount == 2 {
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
@@ -73,6 +59,17 @@ extension NSWindow {
             }
             return
         }
+        isMovable = true
         performDrag(with: event)
+        endHeaderDrag()
+    }
+
+    /// Back to not movable once the button is up (the drag may run on after `performDrag` returns).
+    private func endHeaderDrag() {
+        guard NSEvent.pressedMouseButtons & 1 == 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.endHeaderDrag() }
+            return
+        }
+        isMovable = false
     }
 }

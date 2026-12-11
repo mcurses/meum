@@ -58,6 +58,15 @@ final class Updater {
     var onProgress: ((Double?, String) -> Void)?
     /// Asked before an automatic offer is shown; the settings switch.
     var enabled: () -> Bool = { true }
+    /// The setting `installUpdatesWhenIdle`: a release the automatic check found installs once `isAway` holds.
+    var installWhenAway: () -> Bool = { false }
+    /// The person chose "Install, and from now on while I'm away": turn `installUpdatesWhenIdle` on.
+    var turnOnInstallWhenAway: () -> Void = {}
+    /// The person has been away long enough, and nothing in meum waits on them (a sheet, a dialog).
+    var isAway: () -> Bool = { false }
+    /// A release waiting for the person to be away.
+    private(set) var pending: Release?
+    private var awayTimer: Timer?
 
     init(stateDir: URL, feedOverride: URL? = nil, launchEnv: [String: String] = [:], isolated: Bool = false) {
         self.stateDir = stateDir
@@ -92,16 +101,83 @@ final class Updater {
 
     private var offeredFile: URL { stateDir.appendingPathComponent("update-offered") }
 
+    /// The person has seen this version's offer, or its install has started: the automatic check skips it from now on.
+    /// A release that only waits for the person to be away is not marked, so a restart finds it again.
+    private func markOffered(_ r: Release) { try? r.version.write(to: offeredFile, atomically: true, encoding: .utf8) }
+
     private func automaticCheck() {
         guard enabled(), !busy else { return }
         Task {
             guard let r = try? await check() else { return }
             let offered = (try? String(contentsOf: offeredFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard offered != r.version else { return }
-            try? r.version.write(to: offeredFile, atomically: true, encoding: .utf8)
-            offer(r)
+            switch UpdateOffer.step(found: r.version, offered: offered, installWhenAway: installWhenAway()) {
+            case .nothing: return
+            case .waitForAway: wait(for: r)
+            case .offer: offerAutomatically(r)
+            }
         }
     }
+
+    // MARK: installing while the person is away
+
+    /// How often meum looks whether the person is away while a release waits.
+    static let awayCheck: TimeInterval = 60
+
+    private func wait(for r: Release) {
+        pending = r
+        Log.info("update: \(r.version) found; it installs when the person is away")
+        awayTimer?.invalidate()
+        awayTimer = Timer.scheduledTimer(withTimeInterval: Self.awayCheck, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installIfAway() }
+        }
+    }
+
+    private func installIfAway() {
+        guard let r = pending else { awayTimer?.invalidate(); awayTimer = nil; return }
+        // turned off meanwhile: ask instead, as before
+        guard enabled(), installWhenAway() else {
+            pending = nil; awayTimer?.invalidate(); awayTimer = nil
+            if enabled() { offerAutomatically(r) }
+            return
+        }
+        guard !busy, isAway() else { return }
+        pending = nil
+        awayTimer?.invalidate(); awayTimer = nil
+        markOffered(r)
+        Task {
+            do {
+                try await install(r, relaunch: false)
+                let note = InstalledNote(from: currentVersion, to: r.version, page: r.page?.absoluteString)
+                if let d = try? JSONEncoder().encode(note) { try? d.write(to: installedNoteFile, options: .atomic) }
+                Log.info("update: installed \(r.version) while the person was away")
+                relaunch(Bundle.main.bundleURL)
+            } catch {
+                // nothing changed in /Applications: ask, as without the setting
+                Log.error("update: installing \(r.version) while the person was away failed: \(error)")
+                offerAutomatically(r)
+            }
+        }
+    }
+
+    /// What the next start tells the person about an update installed while they were away.
+    struct InstalledNote: Codable, Equatable {
+        var from: String
+        var to: String
+        var page: String?
+    }
+
+    private var installedNoteFile: URL { stateDir.appendingPathComponent("update-installed.json") }
+
+    /// The note of an update installed while the person was away, when this process is that version; kept until
+    /// `dismissInstalledNote`.
+    func installedNote() -> InstalledNote? {
+        guard let d = try? Data(contentsOf: installedNoteFile),
+              let n = try? JSONDecoder().decode(InstalledNote.self, from: d) else { return nil }
+        guard n.to == currentVersion else { dismissInstalledNote(); return nil }
+        return n
+    }
+
+    func dismissInstalledNote() { try? FileManager.default.removeItem(at: installedNoteFile) }
 
     // MARK: check
 
@@ -120,7 +196,7 @@ final class Updater {
         let assets = o["assets"] as? [[String: Any]] ?? []
         guard let a = assets.first(where: { ($0["name"] as? String)?.hasSuffix("-\(arch).dmg") == true }),
               let s = a["browser_download_url"] as? String, let url = URL(string: s) else { throw Failure.noAsset(version) }
-        let r = Release(version: version, dmg: url, page: (o["html_url"] as? String).flatMap(URL.init(string:)),
+        let r = Release(version: version, dmg: url, page: UpdateOffer.page(o["html_url"] as? String),
                         notes: o["body"] as? String ?? "")
         available = r
         return r
@@ -140,6 +216,24 @@ final class Updater {
         }
     }
 
+    /// What the person chose for a release offered to them, in the dialog or on the note.
+    enum Choice: String { case install, installAndFromNowOn, later, notes }
+
+    /// Shows an offer the automatic check found as a note under the sidebar (it takes no keys, so nothing typed into a
+    /// terminal installs anything); the answer comes back through `answer`. Unset: the dialog.
+    var showOffer: ((Release) -> Void)?
+
+    /// An offer meum makes by itself: the note, or the dialog when there is no note.
+    private func offerAutomatically(_ r: Release) {
+        markOffered(r)
+        guard let show = showOffer else { return offer(r) }
+        show(r)
+    }
+
+    /// Whether the offer may carry "Install, and from now on while I'm away": checks are on and the setting is off.
+    var offersAwayConsent: Bool { enabled() && !installWhenAway() }
+
+    /// The menu's offer: a dialog, since the person just asked for it.
     private func offer(_ r: Release) {
         let a = NSAlert()
         a.messageText = "meum \(r.version) is available"
@@ -147,17 +241,38 @@ final class Updater {
         let notes = r.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !notes.isEmpty { info += "\n\n" + String(notes.prefix(1200)) }
         a.informativeText = info
-        a.addButton(withTitle: "Install and Relaunch")
-        a.addButton(withTitle: "Later")
-        if r.page != nil { a.addButton(withTitle: "Release Notes") }
-        switch a.runModal() {
-        case .alertFirstButtonReturn:
+        // the consent to install unasked from now on is this one press, in the dialog the person sees anyway
+        var buttons: [(String, Choice)] = [("Install and Relaunch", .install)]
+        if offersAwayConsent { buttons.append(("Install, and from now on while I\u{2019}m away", .installAndFromNowOn)) }
+        buttons.append(("Later", .later))
+        if r.page != nil { buttons.append(("Release Notes", .notes)) }
+        for b in buttons { a.addButton(withTitle: b.0) }
+        Log.ask("update to \(r.version)")
+        let i = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        answer(r, buttons.indices.contains(i) ? buttons[i].1 : .later)
+    }
+
+    /// Acts on the person's choice for `r`.
+    func answer(_ r: Release, _ choice: Choice) {
+        let what = "update to \(r.version)"
+        switch choice {
+        case .install: Log.answer(what, "install")
+        case .installAndFromNowOn: Log.answer(what, "install, and from now on while away")
+        case .later: Log.answer(what, "later")
+        case .notes: Log.answer(what, "release notes")
+        }
+        switch choice {
+        case .install, .installAndFromNowOn:
+            if choice == .installAndFromNowOn {
+                turnOnInstallWhenAway()
+                Log.info("update: installing while the person is away turned on from the update offer")
+            }
             Task {
                 do { try await install(r) } catch { alert("The update did not install", "\(error)") }
             }
-        case .alertThirdButtonReturn:
+        case .notes:
             if let p = r.page { InstalledAppOpen.open(p) }
-        default: break
+        case .later: break
         }
     }
 

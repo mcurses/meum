@@ -26,6 +26,9 @@ final class WorkspaceController: NSObject, SidebarHost {
     /// Widgets other programs offered (`widget.offer`): first under the sidebar while there is one.
     let offerCard = WidgetSlotCardView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
     let offerView = OfferView(frame: .zero)
+    /// What meum did by itself and tells the person (`NoteView`): first under the sidebar while there is one.
+    let noteCard = WidgetSlotCardView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+    let noteView = NoteView(frame: .zero)
     private(set) var cardViews: [UUID: TerminalCardView] = [:]
     private(set) var shownWorkspaceID: UUID?
     /// Workspace id -> the card zoomed to fill the workspace's whole area (⇧⌘↩), its other cards hidden. In memory
@@ -36,8 +39,6 @@ final class WorkspaceController: NSObject, SidebarHost {
     /// The screen's visible frame when the window last matched it: a window still that size follows screen changes.
     private var lastVisibleFrame: CGRect = .zero
     private var lastLaidOutSize: CGSize = .zero
-    /// The top gap, which moves the window.
-    let dragStrip = WindowDragStrip()
 
     static let animationDuration: CFTimeInterval = 0.2
     /// The smallest a card gets when a split is resized with the mouse.
@@ -61,7 +62,7 @@ final class WorkspaceController: NSObject, SidebarHost {
     /// A widget card's height; nil when the widget hid it (`setPreferredHeight(0)`).
     func widgetHeight(_ card: WidgetSlotCardView) -> CGFloat? {
         if card.requestedHeight() == 0 { return nil }
-        if card === tipsCard || card === offerCard { return card.requestedHeight() }
+        if card === tipsCard || card === offerCard || card === noteCard { return card.requestedHeight() }
         return settings.widgetHeightAuto ? (card.preferredHeight ?? 150) : CGFloat(settings.widgetHeight)
     }
 
@@ -72,9 +73,16 @@ final class WorkspaceController: NSObject, SidebarHost {
         reconcile(animate: true)
     }
 
+    /// Shows meum's notes (none hides the card).
+    func showNotes(_ notes: [NoteView.Note]) {
+        guard notes != noteView.notes else { return }
+        noteView.show(notes)
+        reconcile(animate: true)
+    }
+
     /// Replaces the widget cards (after a widget reload or reorder).
     func setWidgetCards(_ installed: [WidgetSlotCardView]) {
-        let cards = [offerCard, tipsCard] + installed
+        let cards = [noteCard, offerCard, tipsCard] + installed
         for v in widgetCards where !cards.contains(where: { $0 === v }) {
             v.removeFromSuperview()
             currentFrames[ObjectIdentifier(v)] = nil
@@ -155,9 +163,14 @@ final class WorkspaceController: NSObject, SidebarHost {
         }
         offerCard.glass.reloadWallpaper()
         root.addSubview(offerCard, positioned: .above, relativeTo: sidebarCard)
-        widgetCards = [offerCard, tipsCard]
-        // below every card: where a card reaches into the top gap (a small gap setting), the card gets the click
-        root.addSubview(dragStrip, positioned: .below, relativeTo: nil)
+        noteCard.host(noteView)
+        noteCard.requestedHeight = { [weak self] in
+            guard let self, !self.settings.sidebarCollapsed else { return 0 }
+            return self.noteView.height(forWidth: self.sidebarWidth)
+        }
+        noteCard.glass.reloadWallpaper()
+        root.addSubview(noteCard, positioned: .above, relativeTo: sidebarCard)
+        widgetCards = [noteCard, offerCard, tipsCard]
         dropOverlay.frame = root.bounds
         dropOverlay.autoresizingMask = [.width, .height]
         root.addSubview(dropOverlay)
@@ -311,7 +324,6 @@ final class WorkspaceController: NSObject, SidebarHost {
     /// Brings views and surfaces in line with the model.
     func reconcile(animate: Bool) {
         watchRemoteTabs()
-        dragStrip.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: max(gap, 8))
         var animate = animate
         let ws = selectedWorkspace
         if ws?.id != shownWorkspaceID {
@@ -498,6 +510,9 @@ final class WorkspaceController: NSObject, SidebarHost {
             "\(Product.envPrefix)SOCKET": paths.socket.path,
             "\(Product.envPrefix)WORKSPACE": ws.id.uuidString,
             "\(Product.envPrefix)TAB": tab.id.uuidString,
+            // a link any program in the tab may hand on (with a question it asks the person, say) to bring this very
+            // tab forward; a neutral name, so a tool needn't know meum (meum.v1)
+            "TERMINAL_FOCUS_URL": "meum://focus?tab=\(tab.id.uuidString)",
             "COLORTERM": "truecolor",
         ]
         if let bin = tabBinDir {
@@ -814,7 +829,7 @@ final class WorkspaceController: NSObject, SidebarHost {
             try? FileManager.default.createDirectory(at: remoteTrace(tab.id).deletingLastPathComponent(), withIntermediateDirectories: true)
             return RemoteCommand.tabScript(
                 machineName: m.name, run: try RemoteCommand.tab(r, machine: m),
-                retryRun: r.kind == .attach ? try RemoteCommand.tab(r, machine: m, options: ["-o", "BatchMode=yes", "-t"]) : nil,
+                retryRun: r.kind == .attach ? try RemoteCommand.tab(r, machine: m, options: ["-o", "BatchMode=yes"] + RemoteCommand.tabOptions) : nil,
                 connectNow: connectNow, trace: remoteTrace(tab.id).path)
         } catch {
             return RemoteCommand.tabRefusalScript("\(error)")
@@ -1359,7 +1374,11 @@ final class WorkspaceController: NSObject, SidebarHost {
         case .refuse: Log.error("status link \(s): not a URL meum opens")
         case .ask(let scheme):
             let name = store.state.workspace(id)?.name ?? "a workspace"
-            guard confirmLinkScheme(scheme, url, name) else { return }
+            let what = "open a \(scheme): link from \(name)'s status"
+            Log.ask(what)
+            let yes = confirmLinkScheme(scheme, url, name)
+            Log.answer(what, yes ? (StatusLink.mayRemember(scheme) ? "open and allow" : "open") : "cancel")
+            guard yes else { return }
             if StatusLink.mayRemember(scheme) {
                 setSetting?("statusLinkSchemes", .array((settings.statusLinkSchemes + [scheme]).map { .string($0) }))
             }

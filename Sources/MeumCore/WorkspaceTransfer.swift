@@ -166,7 +166,8 @@ public struct ImportPlan: Equatable, Sendable {
             var folders: [ProjectFolder] = []
             for f in e.folders {
                 let setup = (try? ProjectFolder.normalizedSetup(f.setup)) ?? nil
-                let fresh = ProjectFolder(name: f.name.trimmingCharacters(in: .whitespacesAndNewlines), remote: f.remote, setup: setup)
+                var fresh = ProjectFolder(name: f.name.trimmingCharacters(in: .whitespacesAndNewlines), remote: f.remote, setup: setup)
+                if setup != nil { fresh.setupImported = true }
                 guard !folders.contains(where: { $0.id == fresh.id }) else { continue }
                 let known = state.knownFolder(fresh.id) ?? out.lazy.compactMap { $0.folders?.first { $0.id == fresh.id } }.first
                 if let setup {

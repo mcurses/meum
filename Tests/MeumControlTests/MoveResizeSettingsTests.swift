@@ -183,8 +183,8 @@ final class MoveResizeSettingsCLITests: XCTestCase {
     func testWidgetOrder() throws {
         var s = Settings()
         XCTAssertEqual(SettingsJSON.value(s, "widgetOrder"), .array([]))
-        try SettingsJSON.set(&s, key: "widgetOrder", value: .array(["board", "tamago"]))
-        XCTAssertEqual(s.widgetOrder, ["board", "tamago"])
+        try SettingsJSON.set(&s, key: "widgetOrder", value: .array(["board", "clock"]))
+        XCTAssertEqual(s.widgetOrder, ["board", "clock"])
         try SettingsJSON.set(&s, key: "widgetOrder", value: "a, b")
         XCTAssertEqual(s.widgetOrder, ["a", "b"])
         XCTAssertThrowsError(try SettingsJSON.set(&s, key: "widgetOrder", value: .array([1])))

@@ -363,12 +363,19 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         statusHits = []; portHits = []   // every row is drawn below; drawSubtitle collects the link spans again
         tipRects = []
         defer { tips.apply(tipRects, to: self) }
-        let title: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
-            .foregroundColor: NSColor(white: 1, alpha: 0.45),
-            .kern: 1.2,
-        ]
-        if !collapsed { ("WORKSPACES" as NSString).draw(at: NSPoint(x: 16, y: 17), withAttributes: title) }
+        // the header is meum's title bar: its icon and name (the only place that moves the window)
+        if !collapsed {
+            let icon = NSRect(x: 14, y: 12, width: 22, height: 22)
+            NSApp.applicationIconImage?.draw(in: icon, from: .zero, operation: .sourceOver, fraction: 1,
+                                             respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+            let title: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+                .foregroundColor: NSColor(white: 1, alpha: 0.85),
+            ]
+            let t = "meum" as NSString
+            let h = t.size(withAttributes: title).height
+            t.draw(at: NSPoint(x: icon.maxX + 8, y: icon.midY - h / 2), withAttributes: title)
+        }
         let pr = plusRect
         if hoverIndex == -1 {
             NSColor(white: 1, alpha: 0.1).setFill()
@@ -831,7 +838,7 @@ final class SidebarView: FlippedView, NSTextFieldDelegate {
         let pt = convert(event.locationInWindow, from: nil)
         if editor != nil { endEditing(commit: true) }
         if plusRect.contains(pt) { host?.sidebarNew(); return }
-        // the header ("WORKSPACES" and the space around it) is meum's title bar: it moves the whole window
+        // the header (meum's icon and name and the space around them) is meum's title bar: it moves the whole window
         if pt.y < Self.headerHeight, rowIndex(at: pt) == nil { window?.titleBarMouseDown(event); return }
         guard let r = rowIndex(at: pt) else { return }
         if event.clickCount == 2, !collapsed {

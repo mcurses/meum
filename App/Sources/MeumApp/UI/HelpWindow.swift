@@ -118,7 +118,7 @@ struct HelpView: View {
                     }
                     bullet("Any program running as you can use meum through its control socket: open tabs, type or paste into terminals, set labels and status. The socket is only open to your user:")
                     Text(socket).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    bullet("Another app can bring a Claude session's tab to the front with the link meum://focus?claude=ID, or with `meum tab focus --claude-id ID`. `meum tree` shows each session's id.")
+                    bullet("Another app can bring a Claude session's tab to the front with the link meum://focus?claude=ID, or with `meum tab focus --claude-id ID`. `meum tree` shows each session's id. Every tab's programs also get $TERMINAL_FOCUS_URL, a link to that very tab, to hand on with a question they ask you.")
                     bullet("Any app can open a file in its default app with the link meum://open?path=/absolute/path (a button on a web page that opens a local brief in your Markdown reader, say), but only when the file lies in a folder listed under Settings ▸ Folders that links may open and has one of the allowed suffixes (md, txt, pdf unless you change them).")
                     bullet("The link meum://settings?pane=widgets opens Settings at Widgets (also shortcuts, hooks); a widget's Update entry can use it.")
                     if let copied { Text("Copied the \(copied) to the clipboard.").font(.caption).foregroundStyle(.secondary) }

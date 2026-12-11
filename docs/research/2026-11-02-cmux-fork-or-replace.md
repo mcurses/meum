@@ -1,5 +1,8 @@
 # cmux: what it is becoming, and whether to fork, switch or build
 
+History, 2 November 2026: the research that led to building meum (option D below), written to the maintainer.
+It is kept for its reasons; it is not current advice. What exists is described in the README and docs/design.
+
 2026-11-02. Facts come from the cmux 0.65.2 install on this Mac, the cmux settings schema, the GitHub API and
 a web sweep. Anything marked *unverified* rests on one secondary source.
 
@@ -10,12 +13,12 @@ a web sweep. Anything marked *unverified* rests on one secondary source.
   the agent layer. A fork that strips all that becomes a full-time rebase job, or else a frozen copy that stops
   getting fixes.
 - **No existing app covers your list without the extras.** Supacode is closest in shape, but it is built around
-  git worktrees, uses a source-available license, and has no way to host Tamago.
+  git worktrees, uses a source-available license, and has no way to host a sidebar widget.
 - **Build your own, small**: a native Swift window that hosts Ghostty terminals (libghostty), with
   [zmx](https://zmx.sh) keeping the sessions alive, and plain Claude Code hooks for the dots. None of the hard
-  parts needs inventing: Supacode shows the libghostty + zmx pattern works, Tamago's sidebar is already SwiftUI,
+  parts needs inventing: Supacode shows the libghostty + zmx pattern works, the sidebar widget in use is already SwiftUI,
   and an earlier prototype covers the visual part (a blurred, screen-anchored wallpaper behind the window).
-- **Until then, trim cmux** with the switches in section 4. That takes a few minutes and keeps Tamago running.
+- **Until then, trim cmux** with its own settings (section 4).
 
 ## 1. What cmux is trying to be
 
@@ -57,7 +60,7 @@ terminal manager is now one part of it.
 | Dots: Claude sessions per workspace, unread | Claude Code hooks (SessionStart, UserPromptSubmit, Stop, Notification) injected by the wrapper and fed into cmux's notification store | easy, and cleaner without a wrapper |
 | Lower load for background workspaces / hibernation | lower redraw rate for hidden surfaces, plus suspending agents | free with a session daemon (see 5) |
 | Auto-resume after restart | stored session id per pane → `claude --resume <id>` in the same directory | easy to do, fiddly to get right |
-| Hosting Tamago | CmuxExtensionKit sidebar + the cmux CLI (`rpc extension.sidebar.snapshot`, `sidebar-state`, `events`) | a small adapter |
+| Hosting a sidebar widget | CmuxExtensionKit sidebar + the cmux CLI | a small adapter |
 | *Wanted:* nicer visuals, wallpaper | an earlier prototype (screen-anchored, blurred wallpaper behind an opaque window) | already prototyped |
 
 Everything you use sits on four ideas: a window with a sidebar, a split tree, a session daemon, and a hook
@@ -68,7 +71,7 @@ pipe. Everything you don't use is the other 90% of cmux.
 ### A. Stay on cmux, trimmed
 
 - Effort: minutes.
-- Upside: Tamago keeps working, and you get their fixes.
+- Upside: the sidebar widget keeps working, and you get their fixes.
 - Downside: the upgrade badge, the wrapper, the churn (316 commits a week means regressions as well as fixes),
   and features creeping back with defaults set to on.
 
@@ -87,7 +90,7 @@ pipe. Everything you don't use is the other 90% of cmux.
 
 | Candidate | Fit | Why not |
 |---|---|---|
-| **Supacode** (Swift, libghostty, zmx sessions; v0.11.6, 2026-10-25; ~2.4k ★) | sidebar, tabs and splits, per-pane busy/waiting/idle badge, sessions survive app restarts through zmx, installs agent hooks, local only | built around git worktrees; Functional Source License (source-available, turns Apache-2.0 after 2 years); macOS 26+; no extension API, so no Tamago; no wallpaper |
+| **Supacode** (Swift, libghostty, zmx sessions; v0.11.6, 2026-10-25; ~2.4k ★) | sidebar, tabs and splits, per-pane busy/waiting/idle badge, sessions survive app restarts through zmx, installs agent hooks, local only | built around git worktrees; Functional Source License (source-available, turns Apache-2.0 after 2 years); macOS 26+; no extension API, so no sidebar widget; no wallpaper |
 | **Ghostty** 1.4 alone | the terminal you already like; AppleScript control since 1.3 | no sidebar, restores layout only with fresh shells, no agent state |
 | **tmux + resurrect/continuum + tmux-claude-continuity**, inside Ghostty | the most Unix option; resume through a Stop hook (*the plugin's README is unclear on which hook it needs*) | no native sidebar, visuals limited to the status line, terminal inside a terminal |
 | **Agent Deck** (Go TUI on tmux, MIT) | session list with Running/Waiting/Idle | TUI, no reboot restore, no visuals |
@@ -96,7 +99,7 @@ pipe. Everything you don't use is the other 90% of cmux.
 | Warp, Wave, Superset, Conductor | – | Electron and/or accounts and cloud, the same problem as cmux |
 | AeroSpace | tiles Ghostty windows | a window manager, no sessions or dots |
 
-Nothing here hosts Tamago, and nothing has wallpaper glass. Supacode is worth an afternoon's test drive, mainly
+Nothing here hosts a sidebar widget, and nothing has wallpaper glass. Supacode is worth an afternoon's test drive, mainly
 as a reference for how to build your own.
 
 ### D. Build your own ("meum"): recommended
@@ -106,7 +109,7 @@ the window.** Each piece is replaceable.
 
 ```
 ┌──────────── meum.app (Swift/AppKit + SwiftUI) ───────────┐
-│ sidebar: workspaces + dots + Tamago view                 │
+│ sidebar: workspaces + dots + widget view                 │
 │ per workspace: split tree → tabs → libghostty surface    │
 │ behind it all: wallpaper glass (per workspace optional)  │
 └───────────────┬──────────────────────────┬───────────────┘
@@ -128,12 +131,11 @@ the window.** Each piece is replaceable.
   `MEUM_TAB=<id>` in its environment, and the hook posts
   `{tab, event, session_id, cwd, transcript_path}` to the app's socket. That is enough for "N sessions, unread
   yes/no" per workspace, and it records the resume id. No wrapper, no hidden flags.
-- **Tamago.** `SidebarView`/`SidebarModel` are SwiftUI already. Replace `CmuxExtensionKit` with a small in-app
-  protocol, or load it as a plugin bundle. Point the daemon's few cmux CLI calls at `meum` equivalents (snapshot,
-  events, set-status). Its own state, memory and `claude -p` remarks don't change.
+- **Sidebar widget.** Its views are SwiftUI already. Replace `CmuxExtensionKit` with a small in-app protocol, or
+  load it as a plugin bundle, and point its few cmux CLI calls at `meum` equivalents.
 - **Visuals.** Bring in the prototype's glass as the window background, optionally a wallpaper per workspace, with
   your own sidebar styling.
-- **CLI.** Keep it small: `meum new|select|list|notify|events`. Socket-based, so Tamago and scripts can drive it.
+- **CLI.** Keep it small: `meum new|select|list|notify|events`. Socket-based, so widgets and scripts can drive it.
 - **Explicitly out of scope:** browser, cloud, agent messaging (other tools do that), diff/review, telemetry and
   auto-update pings.
 
@@ -150,47 +152,23 @@ the window.** Each piece is replaceable.
 
 - **Minimum viable**: a window with workspaces, splits with tabs, zmx persistence, hook dots and reboot resume.
   About 1–2 focused sessions.
-- **Polish-complete**: the Tamago port, wallpaper glass, drag and drop, settings, a signed build. A few more
+- **Polish-complete**: the widget port, wallpaper glass, drag and drop, settings, a signed build. A few more
   sessions.
 
 **First step, if you want one:** a short spike with three questions. Does a GhosttyKit surface attached to
 `zmx attach` reattach cleanly after the app is killed? Do hook events reach a socket with the right tab id? Do
 the hooks fire across your multiple `~/.claude*` account dirs? If all three pass, the rest is UI.
 
-## 4. Trimming cmux in the meantime (option A, or the bridge to D)
+## 4. Trimming cmux in the meantime
 
-These are keys in `~/.config/cmux/cmux.json`, taken from the official schema. Back up the file first, as cmux
-asks.
+cmux's own settings switch off computer use, cloud, telemetry, agent messages and its browser for links, while
+auto-resume, hibernation and the Claude Code integration stay on; nothing hides the upgrade badge.
 
-- `computerUse.enabled: false`: stops the 24 helper processes being attached to every Claude session.
-- `cloud.enabled: false`, plus `sidebar.showCloudDeviceIcons: false`.
-- `sendAnonymousTelemetry: false`.
-- `agentMessages.enabled: false`, and set the Chief/"Home row" `enabled` key in the same block to false.
-- The `browser` settings: stop terminal, port and PR links opening in cmux's browser
-  (`openTerminalLinksInCmuxBrowser`, `openPortLinksInCmuxBrowser`, `openPullRequestLinksInCmuxBrowser`).
-- **Keep** `autoResumeAgentSessions`/`agentAutoResume`, `agentHibernation` and `claudeCodeIntegration` (which
-  feeds the dots). The extension-sidebar settings Tamago needs also stay on.
-- I found no key for the upgrade badge.
+## Why cmux's dots were unreliable
 
-## Why the dots work only "so semi" (answer from the Tamago session)
-
-- **cmux only hears about sessions started through its wrapper.** On 2026-10-22 it got 8 of 36 finished turns.
-  Sessions started with another `CLAUDE_CONFIG_DIR` alias (`~/.claude-work` and the like) or resumed
-  sessions bypass the wrapper. cmux's unread badge comes from those notifications only, so those workspaces
-  never turn unread. Tamago therefore detects turn ends itself, from the transcripts.
-- **Tamago's session dots don't come from cmux at all.** Every 10 seconds it reads `ps` and assigns each
-  `claude` process to a workspace through the `CMUX_WORKSPACE_ID` in its environment. That breaks when a pane
-  moves to another workspace (the environment is fixed when the shell starts) and lags by up to 10 seconds.
-- **Other friction:**
-  - After a cmux restart, the socket refuses the old Tamago daemon.
-  - After an update, the sidebar can show "Extension Blocked" until you click.
-  - The extension API has no rename, pin, reorder or colour actions, so those take side routes.
-  - The upgrade pill can't be hidden (manaflow-ai/cmux#29596).
-  - In windowed Minimal Mode the pane tab bar is missing (#29735).
-- **What this means for meum:** one hook entry in *every* account folder's `settings.json` (no wrapper) fixes
-  the root cause. A tab id set by the app, not a workspace id frozen at shell start, fixes the moved-pane
-  case. To keep working, Tamago needs four things from meum: a workspace list with selection and change
-  events, a per-terminal environment variable, a place for its SwiftUI view, and the workspace actions.
+cmux hears only about Claude sessions started through its `claude` wrapper, so sessions from another account folder
+or resumed ones never mark a workspace unread; in meum one hook entry in every account folder's settings, and a tab
+id set by the app instead of a workspace id frozen at shell start, remove both causes.
 
 ## Open points
 

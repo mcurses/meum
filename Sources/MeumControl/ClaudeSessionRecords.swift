@@ -21,15 +21,19 @@ public struct ClaudeSessionRecord: Equatable, Sendable {
     public var pid: pid_t?
     /// The record's `kind` ("interactive"), one line; only for the log.
     public var kind: String?
+    /// Seconds since 1970 the session started in its process (`startedAt`; later than the process's own start after
+    /// a /clear or a resume, never earlier). Ties the record's pid to the process that wrote it.
+    public var startedAt: TimeInterval?
 
     public init(sessionID: String, name: String? = nil, status: Status? = nil, waitingFor: String? = nil,
-                statusUpdatedAt: TimeInterval? = nil, pid: pid_t? = nil) {
+                statusUpdatedAt: TimeInterval? = nil, pid: pid_t? = nil, startedAt: TimeInterval? = nil) {
         self.sessionID = sessionID
         self.name = name
         self.status = status
         self.waitingFor = waitingFor
         self.statusUpdatedAt = statusUpdatedAt
         self.pid = pid
+        self.startedAt = startedAt
     }
 
     /// nil when the object has no session id.
@@ -42,6 +46,7 @@ public struct ClaudeSessionRecord: Equatable, Sendable {
         let ms = (obj["statusUpdatedAt"] as? NSNumber)?.doubleValue ?? (obj["updatedAt"] as? NSNumber)?.doubleValue
         statusUpdatedAt = ms.flatMap { $0 > 0 ? $0 / 1000 : nil }
         kind = Self.line(obj["kind"], max: 40)
+        startedAt = (obj["startedAt"] as? NSNumber).flatMap { CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue > 0 ? $0.doubleValue / 1000 : nil }
         pid = obj["kind"] as? String != "interactive" ? nil : (obj["pid"] as? NSNumber).flatMap { n in
             CFGetTypeID(n) != CFBooleanGetTypeID() && n.doubleValue == Double(n.int32Value) && n.int32Value > 0 ? n.int32Value : nil
         }

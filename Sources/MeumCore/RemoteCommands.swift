@@ -55,7 +55,9 @@ public enum RemoteCommand {
     /// Clone and setup run without a terminal: no password or host-key questions (they would wait unseen), no tty.
     public static let batchOptions = ["-o", "BatchMode=yes", "-T"]
     /// A tab is a terminal: ssh gets one (`-t`), and asks there what it needs to ask.
-    public static let tabOptions = ["-t"]
+    /// A tab's connection: a terminal, and keepalives so a dead connection is noticed within a minute (then an attach
+    /// tab's retries start) instead of hanging until TCP gives up.
+    public static let tabOptions = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
     /// `git clone -- <remote> <path>` on the machine behind `host`.
     public static func clone(host: String, remote: String, path: String, options: [String] = batchOptions) throws -> RemoteRun {
@@ -119,6 +121,7 @@ extension ProjectFolder {
     public mutating func recordSetup(on machine: UUID) {
         let key = machine.uuidString
         if !(setupDone ?? []).contains(key) { setupDone = (setupDone ?? []) + [key] }
+        setupImported = nil
     }
 }
 

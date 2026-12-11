@@ -87,30 +87,27 @@ A widget is native code that runs inside meum with the user's full rights. Insta
   user. The trust checks guard against a tampered catalog or download and against requests over the socket, not
   against code already running as you.
 
-## 4. Widgets with a background program (Tamago)
+## 4. Widgets with a background program
 
-Tamago is a widget plus a Node daemon, installed today by its own `install.sh`, written for cmux.
+A helper widget is a widget plus a background program that runs while nothing shows the widget.
 
-- **New manifest field:** `"helper": {"command": "bin/tamago-daemon", "args": [...]}`. The command is a path inside
+- **New manifest field:** `"helper": {"command": "bin/daemon", "args": [...]}`. The command is a path inside
   the widget folder; an absolute path or one with `..` is refused, at install and when meum scans the folder.
 - **It runs from a private copy:** meum copies the helper into `~/.local/state/meum/helpers/bin/` (0700), checks the
   copy (pin or team signature) and starts the copy, also on every restart. Replacing the file in the widget folder
   takes effect only after the next check (a reload), never in between.
 - **One helper per installed widget**, not per instance (a widget can have a sidebar card plus several tiles).
 - **Starting:**
-  - meum starts the helper at launch if the widget is enabled, not when the first instance loads. Tamago's
-    daemon follows agents even while nothing shows it.
+  - meum starts the helper at launch if the widget is enabled, not when the first instance loads. A helper
+    widget's program keeps working while nothing shows it.
   - `widget reload` doesn't restart it unless the helper's file changed.
   - It restarts the helper with backoff when it dies.
 - **Stopping:** on disable or remove, meum stops only the process group it started.
 - **Environment and log:** the helper gets `MEUM_SOCKET`, `MEUM_WIDGET_DATA` (the data folder from 2) and
   `MEUM_WIDGET_DIR` (its widget folder, for files next to it). It logs to
   `~/.local/state/meum/helpers/<id>.log`.
-- This replaces Tamago's shell-hook start and its cmux socket workaround.
-- **Node:** either the helper bundles a Node runtime (about 40 MB) or Tamago's daemon gets ported to Swift. That is
-  the Tamago session's choice; the helper field works either way.
-- **Owners:** meum provides the helper supervision. The Tamago session ships a `.meumwidget` zip that contains its
-  helper.
+- **Owners:** meum provides the helper supervision. A widget ships a `.meumwidget` zip that contains its helper; what
+  the helper runs on (a bundled runtime, a compiled program) is the widget's choice.
 
 ## 5. Builds for friends' Macs
 
@@ -127,7 +124,7 @@ Tamago is a widget plus a Node daemon, installed today by its own `install.sh`, 
     the DMG.
   - Notarization uses the keychain profile `meum` (App Store Connect API key).
   - Verified: 0.2.0 was accepted by Apple. A copy marked as downloaded passes Gatekeeper ("Notarized
-    Developer ID"). Under the hardened runtime the shell, zmx and both test widgets (Hello, Tamago) run.
+    Developer ID"). Under the hardened runtime the shell, zmx and both test widgets (Hello and a helper widget) run.
   - It builds arm64 only, so Intel waits for universal GhosttyKit and zmx.
 - **A release script for widgets:** build universal, sign, zip, and print the sha256 for the catalog.
 
@@ -138,23 +135,19 @@ its own collapsed look. A sidebar widget declares that itself (`supportsCollapse
 the catalog, because local and older widgets have no catalog entry. One without it is hidden in the rail. See
 `sidebar-widgets-extensibility.md`, "As built: the collapsed sidebar".
 
-## Order and size
+## Order
 
-| Step | What | Size |
-|---|---|---|
-| 1 | Catalog format, `catalog.json` repo, widget release script (zip + sha256) | small |
-| 2 | Library section in Settings, install, update and remove, API and CLI | the main piece; the minimum version is a few hours |
-| 3 | Pinned-hash, Team ID and developer-mode checks on the loaded copy; the library-validation entitlement | small; hashes work without the paid account |
-| 4 | Helper supervision in meum; Tamago ships a `.meumwidget` with its helper | medium; the Tamago session owns the Tamago side |
-| 5 | Universal builds and meum's release script (Developer ID, notarization, DMG) | small to medium; needs the paid account |
+1. Catalog format, `catalog.json` repo, widget release script (zip + sha256).
+2. Library section in Settings, install, update and remove, API and CLI.
+3. Pinned-hash, Team ID and developer-mode checks on the loaded copy; the library-validation entitlement.
+4. Helper supervision in meum, for widgets that ship a background program in their `.meumwidget`.
+5. meum's release script (Developer ID, notarization, DMG).
 
-Steps 1 to 3 can start now: catalog installs are trusted by their pinned hash, with no paid account needed. Step 5
-waits for the Apple account, for meum itself. Step 4 waits for the Tamago session.
+All five are built (see "As built").
 
 ## Open questions (as of the build below)
 
 - Universal builds. meum and the widgets are built for Apple silicon only.
-- Tamago's to decide: its daemon still runs on the system's Node.
 
 ## As built (2026-11-02)
 

@@ -6,6 +6,11 @@ final class StatusLinkSettingsTests: XCTestCase {
     func testAllowedSchemesAreReadOnlyOverTheSocketAndValidated() throws {
         XCTAssertTrue(SettingsJSON.socketReadOnly.contains("statusLinkSchemes"))
         XCTAssertTrue(SettingsJSON.socketRefusal("statusLinkSchemes").contains("asks the user"))
+        // consent to what runs unasked is given in meum, never by a program in a tab
+        for k in ["installUpdatesWhenIdle", "agentIconAsk"] {
+            XCTAssertTrue(SettingsJSON.socketReadOnly.contains(k), k)
+            XCTAssertTrue(SettingsJSON.socketRefusal(k).contains("can't be changed from a program"), k)
+        }
         var s = Settings()
         try SettingsJSON.set(&s, key: "statusLinkSchemes", value: .array(["MyBoard", "myboard", "x-tool"]))
         XCTAssertEqual(s.statusLinkSchemes, ["myboard", "x-tool"])

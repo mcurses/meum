@@ -2,7 +2,7 @@
 
 Status: layer 0 (socket API, CLI) and layer 2 (native widgets, MeumKit) are built. The built-in sidebar reads the
 model in-process through a small protocol (`SidebarHost`), not over the public API. The sections from "Sidebar and
-Tamago" to "Widget protocol" are the proposal of 2 November, kept for its reasons; what exists is under "As built"
+widgets" to "Widget protocol" are the proposal of 2 November, kept for its reasons; what exists is under "As built"
 at the end.
 
 ## Principles
@@ -17,31 +17,24 @@ at the end.
    and uses the same public interface a third party would, so if it can be written with the API, so can any
    replacement. Not built that way: the built-in sidebar reads the model in-process through `SidebarHost`. What
    holds is that everything it shows can also be read and changed over the socket.
-4. **One responsibility per part.** meum owns the workspaces and the sidebar. A widget such as Tamago owns only
-   itself.
+4. **One responsibility per part.** meum owns the workspaces and the sidebar. A widget owns only itself.
 
-## Sidebar and Tamago (proposal, 2 November)
+## Sidebar and widgets (proposal, 2 November)
 
-The Tamago sidebar is both a workspace list and the pet. That was a cmux limitation: cmux lets an
-extension replace the whole sidebar, nothing smaller. In meum the two are split.
+In cmux an extension can only replace the whole sidebar, so a sidebar widget there had to be a workspace list as
+well. In meum the two are split.
 
 **meum's built-in sidebar owns:**
 - the workspace rows: names, colour stripes, session dots, unread, branch, ports and status;
 - drag to reorder, and the right-click actions (rename, pin, colour, move, mark read, close);
-- the session dots, fed directly from the agent hook events, instead of Tamago counting processes, so they stay
+- the session dots, fed directly from the agent hook events instead of a widget counting processes, so they stay
   correct when a pane moves.
 
-**Tamago becomes a widget and owns only the character:**
-- the pet's view: animation, speech bubble, +1, the feed/pet/poke menu, species and name;
-- its background program: mood, memory, diary, remarks.
-
-**What moves out of Tamago:** the workspace rows, the workspace details its background program collects, the
-session counting and the workspace actions. What remains is the pet's view and its background program without the
-workspace parts.
+**A widget owns only itself:** its view, and its background program if it has one. The workspace rows, the
+workspace details, the session counting and the workspace actions stay with meum.
 
 **Placement:** widgets live in **slots**. The first slot is a floating card attached under the sidebar: same
-width, same look, moving with it. The sidebar card and the widget card are separate cards. Tamago's current
-functionality stays the same; only who is responsible for what changes.
+width, same look, moving with it. The sidebar card and the widget card are separate cards.
 
 ## What any extension gets (proposal, 2 November)
 
@@ -72,12 +65,12 @@ doesn't re-trigger an approval dance.
 
 | Layer | What it is | Who it's for | Cost to us |
 |---|---|---|---|
-| 0. Socket API + CLI | JSON-RPC and the event stream on a unix socket. `meum` CLI is a thin client. | scripts, daemons, other tools, Tamago's background program | low: we need it anyway for the CLI and hooks |
+| 0. Socket API + CLI | JSON-RPC and the event stream on a unix socket. `meum` CLI is a thin client. | scripts, daemons, other tools, widgets' background programs | low: we need it anyway for the CLI and hooks |
 | 1. Terminal widgets | any program runs in a slot card (under the sidebar, or as the whole sidebar), with `MEUM_SOCKET` in its environment. TUI in any language | quick custom widgets, an alternative sidebar as a TUI | very low: a slot is just a terminal card, and we host Ghostty anyway |
-| 2. Native Swift widgets | a SwiftUI view in a slot, built against a small `MeumKit` package (protocol + data types). Compiled in at first, loadable bundles later | widgets that must look native: Tamago, the built-in sidebar | medium: keeping the API stable is the real cost |
-| 3. Sandboxed out-of-process UI | ExtensionKit, as cmux does | untrusted third-party code distributed to many users | high, and it brings the friction Tamago hit in cmux. **Skip until there's a real need.** |
+| 2. Native Swift widgets | a SwiftUI view in a slot, built against a small `MeumKit` package (protocol + data types). Compiled in at first, loadable bundles later | widgets that must look native, the built-in sidebar | medium: keeping the API stable is the real cost |
+| 3. Sandboxed out-of-process UI | ExtensionKit, as cmux does | untrusted third-party code distributed to many users | high, and it brings the friction sidebar widgets hit in cmux. **Skip until there's a real need.** |
 
-The layers can be mixed. Tamago, for example, would be a layer 2 view with a layer 0 background program.
+The layers can be mixed: a widget can be a layer 2 view with a layer 0 background program.
 
 ## What extensibility by default costs
 
@@ -100,34 +93,23 @@ per release).
 - Which slots exist besides "under the sidebar": in the sidebar's header, a status line, a right-side panel? Still
   open; widgets also open as tabs in a card.
 
-## Widget protocol: what Tamago needs (proposal, from the Tamago session, 2 November)
+## Widget protocol: what a sidebar widget needs (proposal, 2 November)
 
-The Tamago session agrees with the split. Requirements for `MeumKit`'s widget protocol:
+Requirements for `MeumKit`'s widget protocol:
 
-1. **Height:** the widget reports its preferred height and the card follows it, animated. Tama is about 90 pt,
-   and up to about 200 pt with a five-line bubble. The width is the host's.
-2. **Input:** clicks (the +1, the egg), a right-click menu (Feed/Pet/Poke/Listen plus settings submenus), and an
-   inline text field for renaming. While that field is focused the host must not take the keystrokes.
+1. **Height:** the widget reports its preferred height and the card follows it, animated. The width is the host's.
+2. **Input:** clicks, a right-click menu, and an inline text field. While that field is focused the host must not
+   take the keystrokes.
 3. **Appearance:** the host provides the colour scheme, the card's material and background so contrast can
-   adapt, a bottom inset, and optionally its accent colour. Tamago currently assumes a dark background.
-4. **Visibility:** hidden or visible, and on screen or occluded. Tamago pauses its 1 s animation and tells its
-   daemon whether a bubble was actually seen, which the +1 timing relies on.
-5. **Host calls:** `select(workspaceID)` (for a "re: <workspace>" jump; the daemon would add an `aboutId`) and
-   optionally `notify`.
-6. **Lifecycle:** one character across all meum windows. The view stays a pure renderer of the daemon's state,
-   which makes that free.
+   adapt, a bottom inset, and optionally its accent colour.
+4. **Visibility:** hidden or visible, and on screen or occluded, so a widget can pause its animation and know
+   whether what it showed was seen.
+5. **Host calls:** `select(workspaceID)` and optionally `notify`.
+6. **Lifecycle:** one instance across all meum windows; the view renders its background program's state.
 7. **No sandbox.**
 
-The Tamago session's preference, which we adopt: Tamago's daemon talks to meum only over layer 0 (socket and
-events), runs as a launchd agent (which ends cmux's "denied after restart" problem), and the view only renders
-daemon state.
-
-**Workspace data Tamago's remarks need from the API.** All in the API (docs/api.md) except one, still open: the
-latest notification text of a workspace.
-
-Dropped from Tamago when it runs in meum:
-- the "Claude Session Dots" menu item, which becomes a meum sidebar setting;
-- the 40 pt cmux fade padding, which becomes the host inset.
+A widget's background program talks to meum only over layer 0 (socket and events), and the view only renders that
+program's state. Still open: a workspace's latest notification text in the API.
 
 ## As built: native widgets (2026-11-02)
 
@@ -138,20 +120,20 @@ Dropped from Tamago when it runs in meum:
   `MeumWidgetRegistration` (manifest plus factory). It lives in `~/.local/share/meum/widgets/<name>.meumwidget/`
   (or `--widgets-dir` / `MEUM_WIDGETS_DIR`) with a `manifest.json` `{"id", "displayName", "library"}`. A file
   `disabled` in the folder skips it.
-- **Runtime loading, not compiled in.** Tamago lives in its own repo, so
+- **Runtime loading, not compiled in.** A widget lives in its own repo, so
   compiling it in would make meum's build depend on it. Runtime loading is also the "nobody has to fork" promise.
 - **Stacked slots** (2026-11-02, second session): every enabled widget gets its own card under the sidebar, at
   sidebar width. The cards stack upward from the bottom edge, and the sidebar takes what is left above them. Each
   card takes the height its widget asks for ("auto", the default) or the fixed widget height.
   - `manifest.json` `"scope": "workspace"` makes a workspace widget. Those sit above the global ones (the default
-    scope; Tamago is global, so it stays at the bottom).
+    scope).
   - The `widgetOrder` setting (widget ids, top to bottom) orders the cards within each group. Set it with
     `meum widget order <id>…`, or with the arrows in Settings ▸ Widgets.
   - `meum widget enable|disable <id>` and the switch in Settings ▸ Widgets add or remove the `disabled` file.
   - `setPreferredHeight(0)` hides a widget's own card, e.g. a project widget on a workspace without a project.
   - MeumKit additions, all backwards compatible: `MeumWorkspaceInfo` (id, name, cwd, colour);
     `MeumWidgetHost.selectedWorkspace`; `MeumWidget.workspaceDidChange(_:)`, with a default no-op. Every widget
-    gets the change on selection, rename, recolour or a new directory. A Tamago build from before these
+    gets the change on selection, rename, recolour or a new directory. A widget built before these
     additions loads and runs unchanged.
   - `Examples/WorkspaceWidget` is the smallest workspace widget. It shows the selected workspace and hides itself
     on workspaces in the home folder.
@@ -250,8 +232,7 @@ Dropped from Tamago when it runs in meum:
   - The widget switches its view and asks for its height with `setPreferredHeight`. `appearance.width` becomes the
     rail width, and an `appearanceDidChange` follows.
   - `MeumWidgetHost.isSidebarCollapsed` reads the state.
-  - A sidebar widget without the look is hidden in the rail. That covers every build from before this, e.g.
-    today's Tamago, which is told it is not shown. Tile widgets (the browser) never see the rail.
+  - A sidebar widget without the look is hidden in the rail. That covers every build from before this, which is told it is not shown. Tile widgets (the browser) never see the rail.
   - `widget list --json` reports `supportsCollapsedSidebar`.
   - `Examples/HelloWidget` is the example: its counter alone, in a 48 pt card.
 - **Verified in an isolated instance:**
@@ -261,7 +242,7 @@ Dropped from Tamago when it runs in meum:
   - the agent dots in the rail;
   - ⇧⌘R expands and opens the name field;
   - the Hello widget shows its collapsed look;
-  - the old Tamago build is hidden in the rail and comes back on expand.
+  - a widget built before the rail is hidden in it and comes back on expand.
 
 ## As built: workspace remotes and metadata, for project tools (2026-11-02)
 
@@ -308,8 +289,8 @@ Dropped from Tamago when it runs in meum:
 ## Roadmap: where widgets live (2026-11-02)
 
 1. **Done (2026-11-02): stacked slots under the sidebar.** More than one widget fits; the cards stack above each other at the
-   sidebar's width, each with its own height. Tamago stays at the bottom.
-2. **Done (2026-11-02): global vs workspace-dependent slot widgets.** A global widget (Tamago) is the same on every workspace.
+   sidebar's width, each with its own height. Global widgets stay at the bottom.
+2. **Done (2026-11-02): global vs workspace-dependent slot widgets.** A global widget is the same on every workspace.
    A workspace-dependent widget sits above it and shows the selected workspace's content (e.g. a project's
    health). It changes with the selection.
 3. **Done (2026-11-02): widgets in a workspace's tiling area.** A widget as a card next to the terminals, only in workspaces

@@ -59,12 +59,14 @@ final class ReplyFieldTests: XCTestCase {
 
     func testTheMenuOfferNeedsTheRecordToSayInputNeeded() {
         let log = ReplyLog.parse([person, ask(question(colour))])
-        let waiting = ClaudeSessionRecord(sessionID: "s", status: .waiting, waitingFor: "input needed")
+        let waiting = ClaudeSessionRecord(sessionID: "s", status: .waiting, waitingFor: "input needed", statusUpdatedAt: 5)
         XCTAssertEqual(ReplyField.offer(phase: .needsInput, record: waiting, log: log), .menu(log.openQuestion!))
-        let permission = ClaudeSessionRecord(sessionID: "s", status: .waiting, waitingFor: "permission prompt")
+        let permission = ClaudeSessionRecord(sessionID: "s", status: .waiting, waitingFor: "permission prompt", statusUpdatedAt: 5)
         XCTAssertNil(ReplyField.offer(phase: .needsInput, record: permission, log: log))
         XCTAssertNil(ReplyField.offer(phase: .needsInput, record: ClaudeSessionRecord(sessionID: "s", status: .waiting), log: log))
         XCTAssertNil(ReplyField.offer(phase: .needsInput, record: nil, log: log))
+        var noTime = waiting; noTime.statusUpdatedAt = nil
+        XCTAssertNil(ReplyField.offer(phase: .needsInput, record: noTime, log: log), "no status time")
         XCTAssertNil(ReplyField.offer(phase: .needsInput, record: waiting, log: ReplyLog.parse([person])))
         XCTAssertNil(ReplyField.offer(phase: .running, record: waiting, log: log))
     }
@@ -74,11 +76,13 @@ final class ReplyFieldTests: XCTestCase {
             ReplyLog.parse([person, ["type": "assistant", "timestamp": "t2",
                                      "message": ["content": [["type": "text", "text": a]], "stop_reason": "end_turn"]]])
         }
-        let idle = ClaudeSessionRecord(sessionID: "s", status: .idle)
+        let idle = ClaudeSessionRecord(sessionID: "s", status: .idle, statusUpdatedAt: 5)
         XCTAssertEqual(ReplyField.offer(phase: .idle, record: idle, log: log("Shall I go on?")), .prompt(endedAt: "t2"))
         XCTAssertEqual(ReplyField.offer(phase: .idle, record: idle, log: log("Which one do you mean?**\n")), .prompt(endedAt: "t2"))
         XCTAssertNil(ReplyField.offer(phase: .idle, record: nil, log: log("Go on?")), "no record, no field")
         XCTAssertNil(ReplyField.offer(phase: .idle, record: idle, log: log("Done.")))
+        XCTAssertNil(ReplyField.offer(phase: .idle, record: ClaudeSessionRecord(sessionID: "s", status: .idle), log: log("Go on?")),
+                     "no status time: a change before the paste couldn't be seen")
         XCTAssertNil(ReplyField.offer(phase: .idle, record: ClaudeSessionRecord(sessionID: "s"), log: log("Go on?")))
         XCTAssertNil(ReplyField.offer(phase: .idle, record: ClaudeSessionRecord(sessionID: "s", status: .busy), log: log("Go on?")))
         XCTAssertNil(ReplyField.offer(phase: .needsInput, record: nil, log: log("Go on?")))
@@ -92,23 +96,38 @@ final class ReplyFieldTests: XCTestCase {
     }
 
     func testOnlyAProcessInTheForegroundOfTheTabsTerminalReadsIt() {
-        let fg = TerminalForeground.Process(tty: "ttys004", processGroup: 50, foregroundGroup: 50, stopped: false)
-        XCTAssertTrue(TerminalForeground.reads(fg, tty: "ttys004"))
-        XCTAssertFalse(TerminalForeground.reads(fg, tty: "ttys005"), "another terminal")
-        XCTAssertFalse(TerminalForeground.reads(fg, tty: nil), "a terminal meum doesn't know")
-        XCTAssertFalse(TerminalForeground.reads(nil, tty: "ttys004"), "gone")
+        let fg = TerminalForeground.Process(tty: "ttys004", processGroup: 50, foregroundGroup: 50, stopped: false, started: 100)
+        func reads(_ p: TerminalForeground.Process?, _ tty: String?, _ since: TimeInterval? = 102) -> Bool {
+            TerminalForeground.reads(p, tty: tty, sessionStarted: since)
+        }
+        func refusal(_ p: TerminalForeground.Process?, _ tty: String?, _ since: TimeInterval? = 102) -> String? {
+            TerminalForeground.refusal(p, tty: tty, sessionStarted: since)
+        }
+        XCTAssertTrue(reads(fg, "ttys004"))
+        XCTAssertTrue(reads(fg, "ttys004", 5000), "a session started later in the same process (/clear, resume)")
+        XCTAssertTrue(reads(fg, "ttys004", 99.5), "the two clocks read a moment apart")
+        XCTAssertFalse(reads(fg, "ttys005"), "another terminal")
+        XCTAssertFalse(reads(fg, nil), "a terminal meum doesn't know")
+        XCTAssertFalse(reads(nil, "ttys004"), "gone")
+        XCTAssertFalse(reads(fg, "ttys004", 90), "the pid came round again after the session's Claude ended")
+        XCTAssertFalse(reads(fg, "ttys004", nil), "no start time")
         var bg = fg; bg.foregroundGroup = 40
-        XCTAssertFalse(TerminalForeground.reads(bg, tty: "ttys004"), "the shell has the keyboard")
+        XCTAssertFalse(reads(bg, "ttys004"), "the shell has the keyboard")
         var stopped = fg; stopped.stopped = true
-        XCTAssertFalse(TerminalForeground.reads(stopped, tty: "ttys004"), "Ctrl-Z")
-        XCTAssertEqual(TerminalForeground.refusal(stopped, tty: "ttys004"), "it is stopped")
-        XCTAssertEqual(TerminalForeground.refusal(bg, tty: "ttys004"), "its group 50 isn't the foreground group 40 of ttys004")
-        XCTAssertEqual(TerminalForeground.refusal(fg, tty: "ttys005"), "it runs on ttys004, not on the tab's ttys005")
-        XCTAssertEqual(TerminalForeground.refusal(nil, tty: "ttys004"), "the process is gone")
-        XCTAssertEqual(TerminalForeground.refusal(fg, tty: nil), "meum doesn't know the tab's terminal")
-        XCTAssertNil(TerminalForeground.refusal(fg, tty: "ttys004"))
-        // this test's own process: alive, and its record matches what the kernel says
-        XCTAssertNotNil(TerminalForeground.process(getpid()))
+        XCTAssertFalse(reads(stopped, "ttys004"), "Ctrl-Z")
+        XCTAssertEqual(refusal(stopped, "ttys004"), "it is stopped")
+        XCTAssertEqual(refusal(bg, "ttys004"), "its group 50 isn't the foreground group 40 of ttys004")
+        XCTAssertEqual(refusal(fg, "ttys005"), "it runs on ttys004, not on the tab's ttys005")
+        XCTAssertEqual(refusal(nil, "ttys004"), "the process is gone")
+        XCTAssertEqual(refusal(fg, nil), "meum doesn't know the tab's terminal")
+        XCTAssertEqual(refusal(fg, "ttys004", nil), "its record has no start time")
+        XCTAssertEqual(refusal(fg, "ttys004", 90), "the process with its pid started after the session did: another program has the pid now")
+        XCTAssertNil(refusal(fg, "ttys004"))
+        // this test's own process: alive, started before now
+        let me = TerminalForeground.process(getpid())
+        XCTAssertNotNil(me)
+        XCTAssertLessThan(me?.started ?? .infinity, Date().timeIntervalSince1970)
+        XCTAssertGreaterThan(me?.started ?? 0, Date().timeIntervalSince1970 - 86400)
         XCTAssertNil(TerminalForeground.process(0))
     }
 
@@ -117,12 +136,14 @@ final class ReplyFieldTests: XCTestCase {
         let dir = home.appendingPathComponent(".claude/sessions")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        try Data(#"{"pid":4242,"sessionId":"a","status":"idle","kind":"interactive"}"#.utf8).write(to: dir.appendingPathComponent("4242.json"))
+        try Data(#"{"pid":4242,"sessionId":"a","status":"idle","kind":"interactive","startedAt":1700000000500}"#.utf8).write(to: dir.appendingPathComponent("4242.json"))
         try Data(#"{"pid":4243,"sessionId":"b","status":"idle","kind":"interactive"}"#.utf8).write(to: dir.appendingPathComponent("9999.json"))
         try Data(#"{"pid":true,"sessionId":"c","status":"idle","kind":"interactive"}"#.utf8).write(to: dir.appendingPathComponent("1.json"))
         try Data(#"{"pid":4244,"sessionId":"d","status":"idle","kind":"bg"}"#.utf8).write(to: dir.appendingPathComponent("4244.json"))
         XCTAssertEqual(ClaudeSessionRecords.record(sessionID: "d", configDir: nil, home: home.path)?.kind, "bg")
         XCTAssertEqual(ClaudeSessionRecords.record(sessionID: "a", configDir: nil, home: home.path)?.pid, 4242)
+        XCTAssertEqual(ClaudeSessionRecords.record(sessionID: "a", configDir: nil, home: home.path)?.startedAt, 1_700_000_000.5)
+        XCTAssertNil(ClaudeSessionRecords.record(sessionID: "b", configDir: nil, home: home.path)?.startedAt)
         XCTAssertNil(ClaudeSessionRecords.record(sessionID: "b", configDir: nil, home: home.path)?.pid)
         XCTAssertNil(ClaudeSessionRecords.record(sessionID: "c", configDir: nil, home: home.path)?.pid)
         XCTAssertNil(ClaudeSessionRecords.record(sessionID: "d", configDir: nil, home: home.path)?.pid, "not interactive")

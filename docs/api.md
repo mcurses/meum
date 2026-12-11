@@ -17,7 +17,10 @@ set before.
 
 The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
 whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
-`meum://focus?claude=<session id>`: it does what `tab.select {claude, activate: true}` does, and nothing else. The link
+`meum://focus?claude=<session id>`: it does what `tab.select {claude, activate: true}` does, and nothing else. So is
+`meum://focus?tab=<tab id>`, the same for one tab whatever runs in it: every terminal tab's session gets its own
+link as `$TERMINAL_FOCUS_URL`, a neutral name a program may hand on with a question it asks the person ("where
+this was asked") without knowing meum. The link
 `meum://open?path=<absolute path, percent-encoded>` opens that file in its default app, without bringing meum
 forward, and only when the file (symlinks resolved) lies under a folder the user listed in Settings ▸ "Folders that
 links may open" and has an allowed suffix (default `md`, `txt`, `pdf`); anything else is refused with one log
@@ -161,7 +164,7 @@ The keys of `settings.get` and `settings.set` (generated from `SettingsJSON.docu
 - `background`: `"glass"` (also `"tint"`), `"vibrancy"`, `"liquid"` or `"solid"`.
 - `wallpaper`: bool, the pinned wallpaper under the material.
 - `liquidStyle`: `"regular"` or `"clear"`.
-- `agentIconAsk`: `"set"`, `"suggest"` (default) or `"never"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all.
+- `agentIconAsk`: `"set"`, `"suggest"` (default) or `"never"`: how meum asks the Claude session in a workspace without an icon or colour to give it one. set: at session start and with every prompt, to set them now without asking, until both are set; suggest: once at session start, that it may; never: not at all; read-only here.
 - `focusFrameSaturation`: number 0…1, the focused card's frame: 1 the workspace colour, 0 grey.
 - `focusFrameOpacity`: number 0…1.
 - `glassBlur`: number 0…40.
@@ -177,6 +180,7 @@ The keys of `settings.get` and `settings.set` (generated from `SettingsJSON.docu
 - `resumeClaude`: bool, resume Claude Code sessions after a reboot.
 - `shortcuts`: {action id: `"cmd+shift+r"` or null}, every action's combination in effect (null: none); setting it takes an object of the actions to change. One action alone: the key `shortcut.<action id>`, set to a combination, `"none"` (no shortcut) or null (the default).
 - `checkUpdates`: bool, the daily release check.
+- `installUpdatesWhenIdle`: bool, a release the daily check found installs while the person is away instead of asking; read-only here.
 - `showStartHint`: bool, the one-line hint at the bottom of the window, until closed.
 - `statusLinkSchemes`: [scheme], link schemes besides http(s) a status entry's click opens without asking; added when the user says yes in meum; read-only here.
 - `linkOpenFolders`: [absolute folder], folders a `meum://open?path=…` link may open files from (default none); read-only here, changed in Settings ▸ Folders that links may open.

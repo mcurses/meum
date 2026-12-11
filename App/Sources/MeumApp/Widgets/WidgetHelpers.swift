@@ -2,7 +2,7 @@ import Foundation
 import MeumControl
 import MeumCore
 
-/// Runs widgets' background programs ("helpers", e.g. Tamago's daemon): one per installed, enabled widget whose
+/// Runs widgets' background programs ("helpers"): one per installed, enabled widget whose
 /// manifest has `"helper": {"command": "bin/daemon", "args": [...], "keepAlive": true}`.
 ///
 /// - `command` is a path inside the widget folder (an absolute path or one with `..` is refused, as the installer

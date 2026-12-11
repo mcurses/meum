@@ -483,6 +483,7 @@ final class WidgetInstaller {
                       libraryHash: c.libraryHash, isUpdate: existing != nil)
         if let i = offers.firstIndex(where: { $0.id == o.id }) { offers[i] = o } else { offers.append(o) }
         Log.info("widget offered: \(o.id) \(o.version ?? "") signed by \(o.signer) from \(o.path)")
+        Log.ask("install the offered widget \(o.id)")
         onOffersChanged?()
         return ["state": "offered", "id": .string(o.id), "team": .string(o.team)]
     }

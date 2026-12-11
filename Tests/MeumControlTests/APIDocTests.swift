@@ -49,7 +49,10 @@ final class APIDocTests: XCTestCase {
 
         The app's bundle identifier `io.github.mcurses.meum` is part of `meum.v1`: tools find meum by it (to tell
         whether it is the app in front, say), and it stays the same across any rename of the app. So is the link
-        `meum://focus?claude=<session id>`: it does what `tab.select {claude, activate: true}` does, and nothing else. The link
+        `meum://focus?claude=<session id>`: it does what `tab.select {claude, activate: true}` does, and nothing else. So is
+        `meum://focus?tab=<tab id>`, the same for one tab whatever runs in it: every terminal tab's session gets its own
+        link as `$TERMINAL_FOCUS_URL`, a neutral name a program may hand on with a question it asks the person ("where
+        this was asked") without knowing meum. The link
         `meum://open?path=<absolute path, percent-encoded>` opens that file in its default app, without bringing meum
         forward, and only when the file (symlinks resolved) lies under a folder the user listed in Settings ▸ "Folders that
         links may open" and has an allowed suffix (default `md`, `txt`, `pdf`); anything else is refused with one log

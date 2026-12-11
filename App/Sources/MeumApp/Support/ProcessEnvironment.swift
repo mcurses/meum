@@ -13,7 +13,7 @@ enum ProcessEnvironment {
         let removePrefixes = ["CMUX_", "GHOSTTY_", "MEUM_", "CLAUDE"]
         let removeExact: Set<String> = [
             "TERMINFO", "CLAUDE_CONFIG_DIR", "ZMX_SESSION", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
-            "TMUX", "TMUX_PANE", "ITERM_SESSION_ID", "TERM_SESSION_ID",
+            "TMUX", "TMUX_PANE", "ITERM_SESSION_ID", "TERM_SESSION_ID", "TERMINAL_FOCUS_URL",
         ]
         // keep our own launch options readable by AppOptions before this runs; they are not tab env
         for key in ProcessInfo.processInfo.environment.keys {

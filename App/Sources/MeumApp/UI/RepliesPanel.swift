@@ -64,9 +64,10 @@ final class RepliesController {
                 let phase = c.agents.state(forTab: tab).flatMap { AgentPhase(rawValue: $0.phase.rawValue) }
                 let now = phase.flatMap { p in log.flatMap { ReplyField.offer(phase: p, record: record, log: $0) } }
                 // a status written since the panel showed the question (a background agent's prompt, say) is a change
-                guard now == shown, let record, record.statusUpdatedAt == shownAt else {
+                guard now == shown, let record, let shownAt, record.statusUpdatedAt == shownAt else {
                     let why = now != shown ? "it no longer asks what the panel showed"
                         : record == nil ? "Claude Code has no record of session \(key?.id ?? "unknown")"
+                        : shownAt == nil || record?.statusUpdatedAt == nil ? "the record has no status time to compare"
                         : "the record's status changed since the panel showed it"
                     Log.info("reply field: tab \(tab): \(why); nothing sent")
                     self.model.notes[tab] = "The session moved on; nothing was sent."
@@ -83,7 +84,7 @@ final class RepliesController {
                 let why = record.pid == nil
                     ? (record.kind != "interactive" ? "its record is not an interactive session's (kind \(record.kind ?? "none"))"
                         : "its record names no process of its own (no pid, or a file not named after it)")
-                    : TerminalForeground.refusal(proc, tty: tty)
+                    : TerminalForeground.refusal(proc, tty: tty, sessionStarted: record.startedAt)
                 if let why {
                     Log.info("reply field: Claude of session \(record.sessionID) (pid \(record.pid.map(String.init) ?? "none")) doesn't read tab \(tab)'s keyboard: \(why); nothing sent")
                     self.model.notes[tab] = "Claude isn't running in this tab; nothing was sent."
@@ -324,7 +325,14 @@ struct RepliesView: View {
         if let offer = s.offer {
             VStack(alignment: .leading, spacing: 8) {
                 if case .menu(let q) = offer {
-                    Text(q.question).font(.system(size: 13, weight: .semibold))
+                    // a press on the question goes to the session that asked it
+                    Button { go(s.tab) } label: {
+                        (Text(q.question) + Text("  \u{2197}").foregroundColor(.secondary))
+                            .font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Go to the tab that asks this")
+                    .onHover { $0 ? NSCursor.pointingHand.push() : NSCursor.pop() }
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(q.options.enumerated()), id: \.offset) { _, o in
                             (Text("•  ") + Text(o.label) + Text(o.detail.map { "  \($0)" } ?? "").foregroundColor(.secondary))
@@ -349,8 +357,12 @@ struct RepliesView: View {
             .background(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.15)))
         } else if s.state == "waiting" {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Waits for you in its tab" + (s.waitingFor.map { " (\($0))" } ?? "") + ".")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                Button { go(s.tab) } label: {
+                    Text("Waits for you in its tab" + (s.waitingFor.map { " (\($0))" } ?? "") + ".")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Go to its tab")
                 Button("Go to Tab") { go(s.tab) }
                 if let note = model.notes[s.tab] { Text(note).font(.system(size: 11)).foregroundStyle(.secondary) }
             }

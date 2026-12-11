@@ -16,7 +16,7 @@
 //
 // Several widgets stack under the sidebar, each in its own card. `manifest.json` may say `"scope": "workspace"`
 // for a widget that shows the selected workspace's content: those cards sit above the global ones (the default
-// scope, e.g. Tamago, which looks the same on every workspace). The `widgetOrder` setting orders cards within a scope.
+// scope, e.g. a widget that looks the same on every workspace). The `widgetOrder` setting orders cards within a scope.
 //
 // The interface is AppKit-level (an NSView) so a widget may use SwiftUI (`NSHostingView`) or plain AppKit.
 // The sidebar can collapse to a narrow rail. A sidebar widget that wants to stay visible there says so with

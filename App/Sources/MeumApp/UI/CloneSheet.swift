@@ -3,8 +3,8 @@ import MeumCore
 import SwiftUI
 
 /// "Clone on <machine>": clones one folder of a workspace on another machine over ssh, then runs its setup command
-/// there (docs/design/architecture.md, "Places"). It shows the exact commands first, runs them only on the person's
-/// press, streams their output, and records the clone's path (and that setup ran) only when they succeed. Reached
+/// there (docs/design/architecture.md, "Places"). It shows the exact commands and runs them when the person opens it;
+/// a setup command from an imported file that hasn't run yet waits for the person's press. It streams their output, and records the clone's path (and that setup ran) only when they succeed. Reached
 /// only from the workspace's "Where it lives…" sheet: nothing in the control API starts a clone.
 @MainActor
 final class CloneModel: ObservableObject, Identifiable {
@@ -31,6 +31,12 @@ final class CloneModel: ObservableObject, Identifiable {
         let existing = folder.path(on: machine.id)
         setupOnly = existing != nil
         path = existing ?? RemotePath.defaultClone(folder)
+        if waitsForPress { Log.ask("run an imported setup command for \(folder.name)") }
+    }
+
+    /// The sheet closed; an imported command that waited and never ran was declined.
+    func closed() {
+        if waitsForPress, phase == .ready { Log.answer("run an imported setup command for \(folder.name)", "close") }
     }
 
     var cloneRun: Result<RemoteRun, Error> {
@@ -56,9 +62,13 @@ final class CloneModel: ObservableObject, Identifiable {
 
     var running: Bool { phase == .cloning || phase == .settingUp }
 
+    /// An imported setup command that hasn't run anywhere: shown, run only on the press.
+    var waitsForPress: Bool { folder.setupImported == true && folder.setup != nil }
+
     /// The person's press: clone (unless only setup is left), then setup when the folder has one.
     func start() {
         guard !running, refusal == nil else { return }
+        if waitsForPress, phase == .ready { Log.answer("run an imported setup command for \(folder.name)", "run") }
         output = ""
         status = nil
         if setupOnly { runSetup() } else { runClone() }
@@ -154,7 +164,9 @@ struct CloneView: View {
                         .disabled(model.running || model.phase == .done)
                 }
             }
-            Text("Press \(model.setupOnly ? "Run" : "Clone") to run, in this order, on \(model.machine.host):")
+            Text(model.waitsForPress && model.phase == .ready
+                 ? "The setup command came from an imported file. Press \(model.setupOnly ? "Run" : "Clone") to run, in this order, on \(model.machine.host):"
+                 : "Runs, in this order, on \(model.machine.host):")
                 .font(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 if !model.setupOnly { command(model.cloneRun) }

@@ -197,10 +197,10 @@ class CardHostView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The window is titled, so AppKit moves it on a drag in the title bar strip when the view under the mouse says
-    /// yes here (the default for a view that isn't opaque). The card, its glass, its content, the tab strip, the grab
-    /// handle and the terminal all say no: a drag there is the card's own. Only the top gap and the sidebar's header
-    /// move the window (they call `titleBarMouseDown` themselves).
+    /// The window is titled, so AppKit would move it on a drag in the title bar strip when the view under the mouse
+    /// says yes here (the default for a view that isn't opaque). The window isn't movable (ContainerWindow), and the
+    /// card says no as well: a drag here is the card's own. Only the sidebar's header moves the window
+    /// (`titleBarMouseDown`).
     override var mouseDownCanMoveWindow: Bool { false }
 
     var content: NSView { glass.content }
@@ -298,6 +298,8 @@ final class StartHintView: NSView {
          "Type a few letters of its name, folder or Claude session. Return with nothing typed takes you back to where you were."),
         ("Drag a tab onto a card's edge to split it.",
          "Or onto another card to move it there. Double-click the gap between two cards to even them out."),
+        ("Move the window by meum's name at the top of the sidebar.",
+         "Nowhere else moves it, so a drag in a card's tabs always moves the tab. A double-click there does what a double-click on a title bar does."),
         ("⇧⌘↩ lets one card fill the workspace.",
          "The other cards wait behind it. Press it again, or move to another card, and they come back."),
         ("⌘-click or ⇧-click selects several workspaces.",
@@ -313,7 +315,7 @@ final class StartHintView: NSView {
         ("⌘-click a link, path or folder in a terminal.",
          "It opens at the right line in your editor; ⇧⌘-click does the other thing, and ⇧⌘O puts a letter on every link on screen."),
         ("Right-click a workspace to open a tab on another machine.",
-         "Add the machine in Settings ▸ Machines. Its tab connects over ssh. An attached session reconnects by itself when the connection drops; a shell tab waits for Return."),
+         "Add the machine in Settings ▸ Machines. Its tab connects over ssh. meum notices a dead connection within a minute. An attached session reconnects by itself when the connection drops; a shell tab waits for Return."),
         ("Groups can follow your projects across Macs.",
          "Settings ▸ Groups takes two commands that read and save where each project's workspaces go. Drag one workspace and its project's others follow; Help ▸ Groups Kept Elsewhere has the format."),
         ("Make it yours with ⌘,",

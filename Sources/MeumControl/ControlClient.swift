@@ -1,4 +1,4 @@
-// Client for the control socket. Used by the `meum` CLI, and later by widgets and Tamago's daemon.
+// Client for the control socket. Used by the `meum` CLI, and later by widgets and their background programs.
 import Foundation
 
 public enum ClientError: Error, CustomStringConvertible, Equatable {

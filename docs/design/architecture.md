@@ -37,6 +37,7 @@ Read first: `docs/design/sidebar-widgets-extensibility.md` (principles, layers) 
   - `MEUM_SOCKET`
   - `MEUM_WORKSPACE`: workspace UUID
   - `MEUM_TAB`: tab UUID
+  - `TERMINAL_FOCUS_URL`: `meum://focus?tab=<tab UUID>`, a link any program may hand on to bring the person to this tab
   - `MEUM_CLI`: the `meum` command of the app that runs the tab (the Claude Code plugin's MCP server uses it)
   - `PATH` with the bundle's `bin/` (`meum`, `meum-hook`) in front
   - `TERM=xterm-ghostty`, `COLORTERM=truecolor`
@@ -97,7 +98,9 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
 - A machine (Settings ▸ Machines) is a name, an ssh host and, optionally, one attach command (`screen -dr {name}`,
   `tmux attach -t {name}`; `{name}` and `{path}` are filled in POSIX-quoted). The attach command is not exported.
 - Clone on <machine> (`RemoteCommands.swift`, `CloneSheet.swift`, from "Where it lives…"): the sheet shows the two
-  commands first, with an editable path (default `~/code/<repo>`), and runs them only on the person's press, each as
+  commands and runs them as soon as the person opens it, at the default path `~/code/<repo>`; a setup command read
+  from an imported file (`setupImported`, cleared when it runs once or is edited in the workspace sheet) waits instead,
+  with the path editable, for the person's press. Each runs as
   `/usr/bin/ssh -o BatchMode=yes -T -- <host> '<command>'` through `Process` (no local shell; the host is one argv
   element after `--`; no forwarding options), streaming the output into the sheet:
   `git clone -- '<remote>' <path>`, then `cd <path> && <setup>`. A clone that exits 0 records its path on that
@@ -106,7 +109,8 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
 - Tabs on another machine (`RemoteTab.swift`, from a workspace's context menu): "New Tab on <machine>" (a login shell
   in a folder cloned there, or the home folder) and "Attach to Session on <machine>…" (asks for the session name).
   The tab stores the machine's id, never its host. Its zmx session runs a local `sh` script around
-  `ssh -t -- <host> [<command>]`. When ssh stops, the tab says "[stopped on <machine>: connection closed]" (exit 255)
+  `ssh -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- <host> [<command>]`, so a dead link is noticed within
+  about 45 s. When ssh stops, the tab says "[stopped on <machine>: connection closed]" (exit 255)
   or names the exit code. ssh exiting 0 (the remote shell ended, or the session was detached) closes the tab.
   - An attach tab tries again by itself on a dropped connection (the lid closed, the network changed): the same
     command with `BatchMode=yes`, so an unseen try never stops at a password or host-key prompt; pauses of 2, 4, 8 …
@@ -119,7 +123,7 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
     `<state>/remote/<tab>.log`, which counts its reconnects and give-ups. The tab strip shows a chip "on <machine>",
     with "reconnecting", "gave up" or "login refused" while it is down; a remote tab keeps no cwd here.
 - What the other machine gets, and what it doesn't: it is passive. meum runs there only the clone, the setup command
-  and the tab commands above, each on a press in the window. It starts no session, no agent and no daemon there,
+  and the tab commands above, each on the person's action in the window. It starts no session, no agent and no daemon there,
   never logs in to Claude or any agent there, and forwards nothing (no `-R`, `-L`, `-W`, no agent or X11 forwarding
   beyond the person's own ssh config): meum's control socket never reaches the other machine, so programs there can't
   drive meum, and meum hears no agent state from there. Passwords and new host keys are answered in a tab (the clone
@@ -203,6 +207,10 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - It merges and never clobbers other hooks, it is idempotent, and it backs up `settings.json.bak-<timestamp>`
     before writing.
   - `install` without `--yes` only prints the planned diff.
+  - On launch, the installed meum completes its entries in every `~/.claude*` folder that already has some of them,
+    so a version that hooks a new event needs no second Install. It only adds events, and it backs up first. It
+    leaves the file alone, and says why in the log, when meum's entries there run another command or the file
+    would have to be laid out anew. The first install into a folder stays the person's step.
   - Tests run it against temporary folders, never a real `~/.claude*`.
 - **First launch and offers** (`ClaudeSetup`, `SetupSheet`, `widget.offer`): no other program writes meum's state
   or folders; meum does its own wiring, asks first where something is written or trusted, and says what it wrote.
@@ -247,6 +255,14 @@ AgentSnapshot { sessionID: String, configDir: String?, transcriptPath: String?, 
   - the full, current list: Help ▸ Keyboard Shortcuts (`Sources/MeumCore/Shortcuts.swift`)
   - ⌘T new tab in the focused card; ⌘D split right; ⌘⇧D split down
   - ⌘W close tab; ⌘⌥←↑→↓ focus card; ⌃⌘←↑→↓ resize split; ⌘[ / ⌘] previous/next tab in card
+- **Updates** (`Updater.swift`): a daily check against the latest GitHub release. A release the check finds is offered
+  as a note under the sidebar (Install, Later, Release Notes), never as a dialog: a note takes no keys, so a Return
+  meant for a terminal installs nothing. The menu's "Check for Updates…" answers with a dialog, since the person just
+  asked. Installing while the person is away (`installUpdatesWhenIdle`, off on a new install) is their consent, given
+  only in meum: the button "Install, and always while away" on the note (or "…from now on while I'm away" in the
+  dialog) or Settings ▸ Updates. A program in a tab can read the setting but not change it
+  (`socketReadOnly`, like `agentIconAsk`, which decides whether a session may set a workspace's icon unasked). An
+  install while away happens only when no key or click came for a while, and a note under the sidebar says so after.
 - **Sidebar v1** (built-in, its data access kept behind a small protocol so it can later become a real extension):
   - workspace rows: colour stripe, name, agent dots (live count, unread, needs input), selected highlight;
   - click to select; drag to reorder; right-click to rename, colour, pin or close; a "+" to add;
